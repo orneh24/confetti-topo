@@ -338,6 +338,22 @@ their links grey. Three per-browser toggles (`confetti-topo-cmp-group`, `-cmp-on
 drops unchanged unknown and subnet nodes left without a link). A changed unknown node is never folded into "N unknown"; bundles are off.
 Compare and History exclude each other. While either is on (`readOnlyView`), no node place is saved and Re-arrange does nothing.
 
+### Dashboard
+
+`templates/dashboard.html`, browser only. (Changed 2026-11-30.)
+- **Summary tiles** show in every layout and are links: Devices opens the Devices page; Poll failing and Not answering ping show the
+  Devices widget with "Problems only" for this view (the saved choice is not changed); Sessions down and Server open their widgets.
+- **Default arrangement**: page CSS only (container queries on the widget grid, at most 5 columns). A saved layout and "Reset layout"
+  work as before. Sessions, Open conflicts, Unknown LLDP and Map changes start folded while empty; a saved Collapse / Expand wins.
+- **Stale data**: every refresh request fails on an error answer or after 10 s; a bar then names what failed and marks those widgets.
+- **Actions**: "add" and "Poll now" report the result, and a second click while one runs does nothing. A neighbor whose short name a
+  known device has shows "possibly <device>" and asks before it is added (constraint 48).
+- **Events**: the latest 200, one row per device, type and item (an LLDP item is the port) with a count and the first time; 15 rows.
+  "Show every change" turns it off (`confetti-topo-dashboard-group-events`).
+- **Map changes**: says what changed (`static/compare.js` `buildCompare` over two snapshots) and has a compare link.
+- A **failing** pill's tooltip gives the reason. A bar of the activity chart opens `/changes?from=<ms>&to=<ms>` (Recent changes shows
+  only that time, with Clear; bad values are ignored).
+
 ### Syslog
 
 `app/syslog_server.py` (a daemon thread, `TOPO_SYSLOG_ENABLED` default true, UDP `TOPO_SYSLOG_PORT` 514) stores what devices say in `syslog`,
@@ -574,6 +590,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     several sites (`seed_mock_lab.py` makes only the site `lab`, so set more sites in that scratch copy), to see the site
     boxes, the space between sites and Bundle site links.
   - Report the result per layout and name any layout not tested. A quick look is not "tested": say it was only a quick look.
+- Do not test phone or tablet screen sizes, or touch-only use cases (tap, swipe, long press, pinch). Test with a
+  desktop browser window, mouse and keyboard.
 - Always restart the dev server when a change needs it to take effect (the app
   reads templates and Python code only at start), and check that the running
   copy serves the change, before telling the user to look at it.
@@ -764,6 +782,11 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     the viewer's own saved layout, so avoiding it meant that layout was never picked and the last one could repeat. The state keeps
     it as `last` when a new theme is picked (`static/theme.js`; the same fix is in confetti-traffic's four pages). Checked by R65.
 
+48. **A same name is only a hint.** `lldp_crawl.unknown_neighbors` reports `same_name` (known devices with the neighbor's short system
+    name; an IP address used as a name has none). It is worked out on each read, never stored, and never matches or merges (constraints
+    1, 13, 16). The Dashboard asks before "add", because adding makes a second, separate device. `adopt` and auto-adopt are unchanged.
+    The Devices page's "add" does not ask yet. Checked by R66.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -780,7 +803,8 @@ Find / Test login storing nothing, failed-poll reasons (R55), the managed Confet
 not supported tasks and task results (R61, constraint 43), AS area boxes (R62, 44) and shared unknown nodes (R63, 45);
 the map name (R64, constraint 46);
 Shuffle layout picks (R65, constraint 47);
-the next constraint (48) takes `R66`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+the same-name hint on an unknown LLDP neighbor (R66, constraint 48);
+the next constraint (49) takes `R67`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

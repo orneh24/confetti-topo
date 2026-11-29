@@ -3511,6 +3511,40 @@ console.log(JSON.stringify(bad));
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
+@check("R66", "an unknown LLDP neighbor with a known device's name is only flagged: nothing is stored or matched, and the Dashboard asks before adding it")
+def _():
+    p = []
+    m, conn = fresh_db()
+    from app import lldp_crawl as crawl
+    ssh = m["ssh"]
+    did = add_device(conn, "192.0.2.1", "r1")
+    other = add_device(conn, "192.0.2.2", "SW-9.example.net")
+
+    def nb(ip, name, port):
+        return dict(local_if=port, remote_chassis=port, remote_sysname=name, remote_port="Gi0/1", remote_mgmt_ip=ip)
+    ssh.apply_result(conn, did, "lldp", [nb("192.0.2.50", "sw-9.lab.local", "Gi1"), nb("192.0.2.51", "new-box", "Gi2"),
+                                          nb("192.0.2.52", "", "Gi3"), nb("192.0.2.53", "192.0.2.99", "Gi4")])
+    add_device(conn, "192.0.2.3", "192.0.2.3")
+    conn.commit()
+    before = conn.total_changes
+    got = {u["ip"]: u.get("same_name") for u in crawl.unknown_neighbors(conn)}
+    need(conn.total_changes == before, "reading the unknown neighbors wrote to the database", p)
+    need(got.get("192.0.2.50") == [{"id": other, "hostname": "SW-9.example.net"}],
+         "a known device with the same short name is not reported: %r" % got.get("192.0.2.50"), p)
+    for ip, why in (("192.0.2.51", "a new name"), ("192.0.2.52", "an empty name"), ("192.0.2.53", "an IP address as a name")):
+        need(got.get(ip) == [], "%s must flag no device: %r" % (why, got.get(ip)), p)
+    row = conn.execute("SELECT remote_device_id FROM lldp_neighbors WHERE remote_mgmt_ip = '192.0.2.50'").fetchone()
+    need(row["remote_device_id"] is None, "a name match was stored as the neighbor's device", p)
+    need(conn.execute("SELECT COUNT(*) FROM device_aliases WHERE value = '192.0.2.50'").fetchone()[0] == 0,
+         "a name match was stored as an alias", p)
+    conn.close()
+    page = read("topo/templates/dashboard.html")
+    body = page[page.find("function adoptNeighbor("):]
+    ask, send = body.find("confirm("), body.find("/api/lldp/adopt")
+    need("same_name" in body[:ask] and 0 <= ask < send, "the Dashboard must ask before it adds a neighbor with a known name", p)
+    return p
+
+
 # ============================================================ live tier (a real server)
 
 

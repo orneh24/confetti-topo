@@ -1,7 +1,7 @@
 /* Structure for every page (base.html) and the four layouts. Colours come
    from theme.css, loaded first. Classic is everything down to the "Layouts"
    marker; each other layout is CSS keyed on :root[data-layout=NAME] plus a few
-   elements only it shows (.side-nav, .kpi-row, .taskbar — hidden in Classic).
+   elements only it shows (.side-nav, .taskbar— hidden in Classic).
    Retro 95 and Amber CRT bring their own colours, so they must stay AFTER all
    theme rules: they beat the themes' .section:nth-child colours only by coming later. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -154,7 +154,20 @@ body.full-height .page { flex: 1 1 auto; min-height: 0; display: flex; flex-dire
 .section-body { padding: 8px 10px; overflow: auto; }
 .page-footer { flex: 0 0 auto; text-align: center; padding: 8px 0 12px; }
 .page-footer .btn-small { margin: 0 3px; }
-.side-nav, .kpi-row, .taskbar { display: none; }
+.side-nav, .taskbar { display: none; }
+
+/* The Dashboard's summary boxes, each a link to what it counts. Modern places and rounds them further down. */
+.kpi-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 10px 24px 0; }
+.kpi { display: block; min-width: 0; background: var(--bg-card); border: 1px solid var(--border); padding: 7px 12px; color: var(--text); text-decoration: none; }
+.kpi:hover, .kpi:focus-visible { border-color: var(--text-dim); background: var(--bg-hover); }
+.kpi-label { font-size: 11px; color: var(--text-dim); }
+.kpi-value { font-size: 19px; font-weight: 700; line-height: 1.3; }
+.kpi-sub { font-size: 11px; color: var(--text-dim); min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi-value.bad { color: var(--red); }
+.kpi-value.good { color: var(--green); }
+.kpi-value.warn { color: var(--yellow); }
+@media (max-width: 1100px) { .kpi-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* IPAM, Templates and Backups: a second row under the header in Classic (no data-layout), where the header's own
    copies are hidden. Every other layout hides the row and shows them with the rest of its page buttons. */
@@ -219,7 +232,7 @@ tr.grp-hidden, tr.filt-off { display: none; }
 .kv .k { color: var(--text-dim); }
 .v.ok { color: var(--green); }
 .v.bad { color: var(--red); }
-.v.unknown { color: var(--gray); }
+.v.unknown { color: var(--text-dim); }
 .v.warn { color: var(--yellow); }
 .note, .hint { color: var(--text-dim); font-size: 11px; }
 .empty { color: var(--text-dim); padding: 8px 0; font-size: 12px; }
@@ -338,9 +351,6 @@ button.primary:hover { color: var(--bg); filter: brightness(1.15); }
     font-size: 12px; color: var(--text-dim);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-:root[data-layout="modern"] .kpi-value.bad { color: var(--red); }
-:root[data-layout="modern"] .kpi-value.good { color: var(--green); }
-:root[data-layout="modern"] .kpi-value.warn { color: var(--yellow); }
 :root[data-layout="modern"] .page { grid-column: 2; grid-row: 3; }
 :root[data-layout="modern"] .container { padding: 18px 26px 26px; gap: 18px; }
 :root[data-layout="modern"] .section { border-radius: 14px; }

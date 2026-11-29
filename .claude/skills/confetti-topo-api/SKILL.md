@@ -81,7 +81,8 @@ those two columns to NULL, so its neighbors become ghosts again.
 (`hub_url` may be a bare IP; `http://` is added; `traffic` takes no body and uses the URL saved on Settings, 400 if none, 502 if the hub fails).
 `GET|PUT /api/settings/traffic-import` `{interval_min}` sets the opt-in re-import timer (0 = off, else 5..1440); GET returns `{url, interval_min, status}`.
 `POST /api/discover/run` runs the `TOPO_DISCOVERY_*` sources now; `GET /api/discover/status` (neither covers the saved-URL timer).
-`GET /api/lldp/unknown`; `POST /api/lldp/adopt {ip, hostname?}` adds one with polling OFF (`enabled=0`).
+`GET /api/lldp/unknown` (each row has `same_name: [{id, hostname}]`, a hint only, constraint 48); `POST /api/lldp/adopt {ip, hostname?}` adds one with polling OFF (`enabled=0`).
+The page `/changes?from=<ms>&to=<ms>` shows only the events in that time (browser filter, no API parameter).
 
 **Topology:** `GET /api/topology?layer=lldp|bgp|ospf|ipsec|default|connected[,..]` (`topology.LAYERS`; vis.js `{nodes, edges}`; each edge has `details`, one report per end that saw it; no `layer` = all six),
 `PUT` / `DELETE /api/topology/positions` (saved node places; nodes carry `x`/`y` when saved, and the response
