@@ -524,7 +524,7 @@ topo/
   static/theme.js      — THEMES + LAYOUTS lists and the two header dropdowns (confetti-topo-theme,
                          confetti-topo-layout in localStorage), themeColor() for canvas colours,
                          confettiBlast(), Shuffle, the header health dot
-  static/vendor/       — vis-network/ (vendored pinned version, no CDN), codemirror/ (the template editor)
+  static/vendor/       — vis-network/ (vendored 10.1.5, no CDN; how to update: docs/TOPOLOGY-MAPPING.md §9), codemirror/ (the template editor)
   seed/devices.yaml.sample
   services/ — confetti-topo.initd, login-setup.sh, topo-backup.sh
   scripts/  — topo-setup.sh, topo-update.sh, topo-db.sh (database backup/list/env/restore on the VM), seed_mock_lab.py (fake lab in a new scratch DB),
