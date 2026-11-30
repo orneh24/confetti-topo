@@ -3545,6 +3545,42 @@ def _():
     return p
 
 
+@check("R67", "dashgrid.js: columns are counted without the widgets' own sizes, a window resize sorts an Auto sort layout again, a size the viewer set is never sorted away")
+def _():
+    # Constraint 49. A span saved on a wide window adds grid columns of its own on a narrow one; counting them left the
+    # dashboard broken after a window resize.
+    p = []
+    js = read("topo/static/dashgrid.js")
+
+    def func(name):
+        a = js.find("function %s(" % name)
+        b = js.find("\n    }\n", a)
+        return js[a:b] if a >= 0 else ""
+
+    cols = func("columns")
+    off, count = cols.find("style.gridColumn = ''"), cols.find("gridTemplateColumns")
+    need(0 <= off < count, "columns() must take the widgets' own sizes off before it counts the grid's columns", p)
+    need("autoSort()" in func("refit") and "state.auto" in func("refit"), "refit() must sort an Auto sort layout again", p)
+    need("setTimeout(refit" in js, "a window resize must call refit()", p)
+    need("state.auto = false" in func("takeOver"), "moving or resizing must end Auto sort's hold on the layout", p)
+    need(js.count("takeOver();") >= 3, "move, resize and double-click must all call takeOver()", p)
+    need("changed && state.auto" in js, "folding a widget may sort again only while the layout is Auto sort's own", p)
+    need("state.base" in func("autoSort"), "Auto sort must start from the order before the first sort", p)
+    return p
+
+
+@check("R67-sync", "dashgrid.js is byte-identical in confetti-traffic and confetti-topo")
+def _():
+    repo = os.path.join(ROOT, "..", "confetti-traffic")
+    if not os.path.isdir(repo):
+        raise Skip("%s is not next to this repo, cannot compare" % repo)
+    theirs = os.path.join(repo, "hub", "static", "dashgrid.js")
+    mine = os.path.join(ROOT, "topo", "static", "dashgrid.js")
+    if not os.path.exists(theirs):
+        return ["%s does not exist" % theirs]
+    return [] if _lf_bytes(mine) == _lf_bytes(theirs) else ["%s differs from %s" % (mine, theirs)]
+
+
 # ============================================================ live tier (a real server)
 
 

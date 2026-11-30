@@ -2,18 +2,26 @@
 //
 // Move: drag a widget by its title bar; the other widgets shift to make room (the grid order changes, nothing floats).
 // Drop it on another widget (that widget gets an outline; on a full-width widget only its middle band counts) and the two, with
-// any widget already on that row, share the row: the columns are split between them. Dropped above or below a full-width
-// widget it only changes the order.
-// Resize: drag the corner. The width snaps to whole grid columns (the full row at most); the height is free and
-// the widget scrolls inside when it is smaller than its content. Double-click the corner to give one widget its size back.
-// Auto sort layout (only when the page passes autoSort: true): a best-effort tidy-up that leaves as little empty space as it can.
-// Saved heights and widths are dropped. Each widget is measured for the columns its content needs (no sideways scroll) and is
-// never made narrower than that. When it leaves less empty space, the tallest widget that is not full width spans several
-// grid rows and the next widgets are stacked beside it in the other columns (state.rows); the rest are put in
-// rows of similar height (tallest first) and a row that is not full is widened to fill it; up to three short full-width widgets
-// share one row. Every widget is then stretched to its row's height (state.fill). You can still move and resize afterwards.
-// A page may fold a widget to its title bar by giving it the class "collapsed"; after an Auto sort the layout is sorted
-// again whenever a widget is folded or opened, so the others close up or make room.
+// the widgets that were on that row when the drag began, share the row: each gets the columns its content needs and the spare
+// ones are split between them. Dropped above or below a full-width widget it only changes the order. The page scrolls while the
+// pointer is held near its top or bottom edge. Escape puts everything back.
+// Resize: drag the corner. The width snaps to whole grid columns (a width of all the columns is kept as "the full row", at any
+// window width); the height is free and the widget scrolls inside when it is smaller than its content. Only what you drag is
+// saved: a sideways drag leaves the height automatic and the other way round (SLACK_PX of movement is ignored). The page
+// scrolls near its edges here too, the mouse wheel works, and Escape cancels. Double-click the corner to give one widget its
+// size back. A widget with a height of its own is not stretched to its row. A widget at the right edge is widened by one
+// column by pushing the corner against the edge of the window.
+// Auto sort layout (only when the page passes autoSort: true): a best-effort tidy-up. It keeps the widgets' order as far as it
+// can: each row starts with the next widget, and later ones that fit the free columns and are of similar height join it (so a
+// widget only moves forward to fill a gap). Saved heights and widths are dropped. Each widget is measured for the columns its
+// content needs (no sideways scroll) and is never made narrower than that. A row that is not full is widened to fill it, tall
+// full-width widgets get a row of their own, up to three short ones share one, and every widget is stretched to its row's
+// height (state.fill).
+// While the arrangement is Auto sort's own (state.auto) it is sorted again when a widget is folded or opened (the class
+// "collapsed") and when the window width changes the number of columns. It always starts from the order before the first sort
+// (state.base), so folding and opening again, or a narrow window and back, give the same result. Moving or resizing a widget
+// makes the arrangement yours: it is not sorted again until you press the button.
+// An arrangement made for another number of columns (state.cols) is shown without its row pins, so it cannot leave holes.
 // Remembered in this browser only (localStorage), so a new browser sees the default layout. "Reset layout" clears it.
 // "Lock layout" (state.locked) freezes the arrangement: no moving, no resizing, no re-sort when a widget is folded or opened,
 // and Reset / Auto sort are disabled until "Unlock layout". Folding still works; the other widgets stay where they are.
@@ -22,7 +30,16 @@
 // elements inside the widgets, so its refresh never undoes the arrangement. Pointer events, so touch works too.
 // The SAME file is used by confetti-topo and confetti-traffic: keep the two identical.
 var DashGrid = (function () {
-    var box, cfg, state = { order: [], span: {}, height: {}, row: {}, rows: {}, fill: false, locked: false };
+    var box, cfg, state = blank();
+    var FULL = 99;   // a saved span of "all the columns, however many there are"
+    var SLACK_PX = 6;   // pointer movement on the resize grip that changes nothing in that direction
+    var EDGE_PX = 70;   // the page scrolls while the pointer is this close to its top or bottom
+    var busy = false;   // a move or a resize is going on
+    var LOAD_MS = 1500;   // how long a page is given to fill its widgets
+
+    function blank() {
+        return { order: [], span: {}, height: {}, row: {}, rows: {}, fill: false, locked: false, auto: false, cols: 0, base: [] };
+    }
 
     var CSS =
         '.dg-bar { display: flex; justify-content: flex-end; padding: 8px 24px 0; }' +
@@ -57,7 +74,9 @@ var DashGrid = (function () {
         try {
             var s = JSON.parse(localStorage.getItem(key()));
             if (s && typeof s === 'object') {
-                state = { order: Array.isArray(s.order) ? s.order : [], span: s.span || {}, height: s.height || {}, row: s.row || {}, rows: s.rows || {}, fill: !!s.fill, locked: !!s.locked };
+                state = { order: Array.isArray(s.order) ? s.order : [], span: s.span || {}, height: s.height || {}, row: s.row || {}, rows: s.rows || {}, fill: !!s.fill, locked: !!s.locked,
+                    // A layout saved before these were kept: a filled one came from Auto sort.
+                    auto: s.auto === undefined ? !!s.fill : !!s.auto, cols: s.cols || 0, base: Array.isArray(s.base) ? s.base : [] };
             }
         } catch (e) { /* not remembered */ }
     }
@@ -68,31 +87,53 @@ var DashGrid = (function () {
 
     function boxes() { return Array.prototype.slice.call(box.querySelectorAll(':scope > .section[data-box]')); }
 
+    // The columns the page's CSS gives the grid. The widgets' own sizes are taken off while counting: one that spans more
+    // columns than there are (set for a wider window) makes the grid add columns of its own, and they would be counted.
     function columns() {
-        var cols = getComputedStyle(box).gridTemplateColumns.split(' ').filter(Boolean);
-        return Math.max(1, cols.length);
+        var all = boxes(), saved = all.map(function (el) { return [el.style.gridColumn, el.style.gridRow]; });
+        all.forEach(function (el) { el.style.gridColumn = ''; el.style.gridRow = ''; });
+        var n = Math.max(1, getComputedStyle(box).gridTemplateColumns.split(' ').filter(Boolean).length);
+        all.forEach(function (el, i) { el.style.gridColumn = saved[i][0]; el.style.gridRow = saved[i][1]; });
+        return n;
+    }
+
+    // The width of one column. Worked out, not read: auto-fit gives an empty column 0 px and makes the others wider.
+    function unitWidth() {
+        var cs = getComputedStyle(box), cols = columns();
+        var width = box.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+        return (width - (parseFloat(cs.columnGap) || 0) * (cols - 1)) / cols;
     }
 
     // Put the saved size on one box. A span wider than the columns now on screen is the full row (a span past the
     // last column would make the grid add columns of its own).
     // A widget that starts a row (state.row: the first of widgets that were joined on one row) is pinned to column 1, so the
-    // row it was joined on is not shared with the widget before it.
+    // row it was joined on is not shared with the widget before it. Pins only hold at the column count they were made for.
     function colValue(id, span, cols) {
         if (!span) { return ''; }
         if (span >= cols) { return '1 / -1'; }
-        return state.row[id] ? '1 / span ' + span : 'span ' + span;
+        return state.row[id] && (!state.cols || state.cols === cols) ? '1 / span ' + span : 'span ' + span;
     }
 
     function applySize(el) {
         var id = el.getAttribute('data-box');
         var cols = columns();
         el.style.gridColumn = colValue(id, state.span[id], cols);
-        // Auto sort's tall widget spans the grid rows of the widgets stacked beside it (not on a one-column grid).
-        el.style.gridRow = state.rows[id] > 1 && cols > 1 ? 'span ' + state.rows[id] : '';
+        // A tall widget may span the grid rows of widgets stacked beside it (a layout saved by an earlier Auto sort).
+        el.style.gridRow = state.rows[id] > 1 && cols > 1 && (!state.cols || state.cols === cols) ? 'span ' + state.rows[id] : '';
+        el.style.alignSelf = state.height[id] ? 'start' : '';   // a height of its own: not stretched to the row
         var body = el.querySelector('.section-body');
         if (body) {
             body.style.height = state.height[id] ? state.height[id] + 'px' : '';
         }
+    }
+
+    // The viewer moved or resized something: the arrangement is theirs now, made for the columns on screen.
+    function takeOver() {
+        var cols = columns();
+        if (state.cols && state.cols !== cols) { state.row = {}; state.rows = {}; }
+        state.cols = cols;
+        state.auto = false;
+        state.base = [];
     }
 
     function applyAll() {
@@ -115,26 +156,55 @@ var DashGrid = (function () {
         save();
     }
 
+    // Scroll the page while the pointer is near its top or bottom edge, also when the pointer is held still.
+    function edgeScroll(y) {
+        var before = window.scrollY;
+        if (y < EDGE_PX) { window.scrollBy(0, -14); }
+        else if (y > window.innerHeight - EDGE_PX) { window.scrollBy(0, 14); }
+        return window.scrollY !== before;
+    }
+
     // ---- move ----------------------------------------------------------------------------------------------
-    // The dragged widget was dropped on the middle of `target`: the widgets on target's row (same top edge) and the
-    // dragged one share the columns of that row, first ones getting the extra column. Too many for the columns
-    // (or a one-column grid, e.g. a phone) means nothing is resized.
-    function joinRow(el, target) {
+    // The dragged widget was dropped on the middle of `target`: it, `target` and the widgets that were on target's row when
+    // the drag began (`mates`) share that row. Each gets the columns its content needs, the spare ones go to the narrowest.
+    // More widgets than columns (or a one-column grid) means nothing is resized.
+    function joinRow(el, target, mates) {
         var cols = columns();
-        var top = target.getBoundingClientRect().top;
-        var group = boxes().filter(function (b) { return b === el || Math.abs(b.getBoundingClientRect().top - top) < 6; });
+        var group = boxes().filter(function (b) { return b === el || b === target || mates.indexOf(b) >= 0; });
         if (cols < 2 || group.length < 2 || group.length > cols) { return; }
-        var base = Math.floor(cols / group.length), extra = cols % group.length;
+        // Keep them next to each other, in the order they are in now.
+        var after = group[0];
+        group.slice(1).forEach(function (b) { box.insertBefore(b, after.nextSibling); after = b; });
+        group.forEach(function (b) {
+            var id = b.getAttribute('data-box');
+            delete state.row[id];
+            delete state.rows[id];
+            b.style.gridRow = '';
+        });
+        var needs = group.map(function (b) {
+            if (b.classList.contains('collapsed')) { return 1; }
+            var saved = b.style.gridColumn;
+            b.style.gridColumn = 'span 1';
+            var n = needColumns(b, cols);
+            b.style.gridColumn = saved;
+            return n;
+        });
+        var total = needs.reduce(function (a, n) { return a + n; }, 0);
+        if (total > cols) { needs = group.map(function () { return 1; }); total = group.length; }
+        for (var spare = cols - total; spare > 0; spare--) { needs[needs.indexOf(Math.min.apply(null, needs))]++; }
         group.forEach(function (b, i) {
             var id = b.getAttribute('data-box');
-            state.span[id] = base + (i < extra ? 1 : 0);
-            if (i === 0) { state.row[id] = true; } else { delete state.row[id]; }
-            applySize(b);
+            state.span[id] = needs[i];
+            if (i === 0) { state.row[id] = true; }
         });
+        group.forEach(applySize);
     }
 
     function startMove(ev, el) {
-        var x0 = ev.clientX, y0 = ev.clientY, moving = false, join = null, ghost = null, gx = 0, gy = 0;
+        var x0 = ev.clientX, y0 = ev.clientY, moving = false, join = null, ghost = null, gx = 0, gy = 0, timer = null;
+        var last = { clientX: x0, clientY: y0 };
+        var startOrder = boxes(), tops = new Map();   // where everything was before the widgets start moving around
+        startOrder.forEach(function (b) { tops.set(b, b.getBoundingClientRect().top); });
 
         function setJoin(t) {
             if (join === t) { return; }
@@ -152,9 +222,9 @@ var DashGrid = (function () {
             });
             if (!row.length) { return; }
             setJoin(null);
-            var last = row[row.length - 1], first = row[0];
-            if (e.clientX > last.getBoundingClientRect().right) {
-                if (last !== el) { box.insertBefore(el, last.nextSibling); }
+            var end_ = row[row.length - 1], first = row[0];
+            if (e.clientX > end_.getBoundingClientRect().right) {
+                if (end_ !== el) { box.insertBefore(el, end_.nextSibling); }
             } else if (e.clientX < first.getBoundingClientRect().left) {
                 if (first !== el) { box.insertBefore(el, first); }
             }
@@ -177,9 +247,11 @@ var DashGrid = (function () {
         }
 
         function move(e) {
+            last = { clientX: e.clientX, clientY: e.clientY };
             if (!moving) {
                 if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) < 5) { return; }
                 moving = true;
+                busy = true;
                 var r = el.getBoundingClientRect();
                 gx = x0 - r.left; gy = y0 - r.top;
                 ghost = el.cloneNode(true);
@@ -190,36 +262,66 @@ var DashGrid = (function () {
                 document.body.appendChild(ghost);
                 el.classList.add('dg-drag');
                 document.body.classList.add('dg-moving');
+                timer = setInterval(function () { if (edgeScroll(last.clientY)) { over(last); } }, 30);
             }
             ghost.style.left = (e.clientX - gx) + 'px';
             ghost.style.top = (e.clientY - gy) + 'px';
-            over(e);   // before scrolling: the scroll moves the widgets under the pointer
-            if (e.clientY < 70) { window.scrollBy(0, -14); }
-            else if (e.clientY > window.innerHeight - 70) { window.scrollBy(0, 14); }
+            over(e);
+        }
+
+        function scrolled() { if (moving) { over(last); } }   // the mouse wheel moves the widgets under the pointer
+
+        function finish() {
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', end);
+            document.removeEventListener('pointercancel', cancel);
+            document.removeEventListener('keydown', key_, true);
+            window.removeEventListener('scroll', scrolled);
+            clearInterval(timer);
+            busy = false;
+            if (!moving) { return false; }
+            moving = false;
+            el.classList.remove('dg-drag');
+            if (ghost) { ghost.remove(); ghost = null; }
+            document.body.classList.remove('dg-moving');
+            return true;
         }
 
         function end() {
-            document.removeEventListener('pointermove', move);
-            document.removeEventListener('pointerup', end);
-            document.removeEventListener('pointercancel', end);
-            if (moving) {
-                el.classList.remove('dg-drag');
-                if (ghost) { ghost.remove(); ghost = null; }
-                document.body.classList.remove('dg-moving');
-                var target = join;
-                setJoin(null);
-                delete state.row[el.getAttribute('data-box')];   // it moved: no longer pinned to a row start
-                delete state.rows[el.getAttribute('data-box')];   // nor spanning the rows of widgets it is no longer beside
-                if (target) { joinRow(el, target); }
-                saveOrder();
+            var target = join;
+            setJoin(null);
+            if (!finish()) { return; }
+            // Back where it started and joined to nothing: nothing changed.
+            var same = boxes().every(function (b, i) { return b === startOrder[i]; });
+            if (same && !target) { return; }
+            takeOver();
+            var id = el.getAttribute('data-box');
+            delete state.row[id];   // it moved: no longer pinned to a row start
+            delete state.rows[id];   // nor spanning the rows of widgets it is no longer beside
+            if (target) {
+                var top = tops.get(target);
+                joinRow(el, target, startOrder.filter(function (b) { return b !== el && Math.abs(tops.get(b) - top) < 6; }));
             }
+            boxes().forEach(applySize);
+            saveOrder();
+        }
+
+        function cancel() {
+            setJoin(null);
+            if (finish()) { startOrder.forEach(function (b) { box.appendChild(b); }); }
+        }
+
+        function key_(e) {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
         }
 
         // On the document, not the header with pointer capture: moving the widget in the DOM (insertBefore) makes the
         // browser drop the capture, and the drag would never see its pointerup.
         document.addEventListener('pointermove', move);
         document.addEventListener('pointerup', end);
-        document.addEventListener('pointercancel', end);
+        document.addEventListener('pointercancel', cancel);
+        document.addEventListener('keydown', key_, true);
+        window.addEventListener('scroll', scrolled);
     }
 
     // ---- resize --------------------------------------------------------------------------------------------
@@ -228,42 +330,91 @@ var DashGrid = (function () {
         var r0 = el.getBoundingClientRect();
         var body = el.querySelector('.section-body');
         var head = el.querySelector('.section-header');
-        var x0 = ev.clientX, y0 = ev.clientY;
-        var cs = getComputedStyle(box);
-        var gap = parseFloat(cs.columnGap) || 0;
-        var unit = parseFloat(cs.gridTemplateColumns.split(' ')[0]) || r0.width;
+        // Page positions, so that scrolling during the drag counts.
+        var x0 = ev.clientX + window.scrollX, y0 = ev.clientY + window.scrollY;
+        var last = { clientX: ev.clientX, clientY: ev.clientY };
+        var gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+        var unit = unitWidth();
         var cols = columns();
+        var nowSpan = Math.max(1, Math.min(cols, Math.round((r0.width + gap) / (unit + gap))));
+        var before = { span: state.span[id], height: state.height[id] };
+        var br = box.getBoundingClientRect();
+        var atRight = r0.right > br.right - (parseFloat(getComputedStyle(box).paddingRight) || 0) - 2;
+        var wide = false, tall = false;   // which directions have been dragged far enough to count
         document.body.classList.add('dg-sizing');
+        busy = true;
 
-        function move(e) {
-            var w = r0.width + (e.clientX - x0);
-            var span = Math.max(1, Math.min(cols, Math.round((w + gap) / (unit + gap))));
-            state.span[id] = span;
-            el.style.gridColumn = colValue(id, span, cols);
-            if (body) {
-                var h = Math.max(60, r0.height + (e.clientY - y0) - (head ? head.offsetHeight : 0) - 2);
+        function put(map, value) { if (value) { map[id] = value; } else { delete map[id]; } }
+
+        function update() {
+            var dx = last.clientX + window.scrollX - x0, dy = last.clientY + window.scrollY - y0;
+            wide = wide || Math.abs(dx) > SLACK_PX;
+            tall = tall || Math.abs(dy) > SLACK_PX;
+            if (wide) {
+                var span = Math.max(1, Math.min(cols, Math.round((r0.width + dx + gap) / (unit + gap))));
+                // A widget at the grid's right edge has nowhere to be dragged to: pushing against the window edge adds a column.
+                if (atRight && dx > SLACK_PX && last.clientX >= document.documentElement.clientWidth - 8) {
+                    span = Math.max(span, Math.min(cols, nowSpan + 1));
+                }
+                put(state.span, span === nowSpan ? before.span : (span === cols && cols > 1 ? FULL : span));
+                el.style.gridColumn = colValue(id, state.span[id], cols);
+            }
+            if (tall && body) {
+                var h = Math.max(60, r0.height + dy - (head ? head.offsetHeight : 0) - 2);
                 state.height[id] = Math.round(h);
                 body.style.height = state.height[id] + 'px';
+                el.style.alignSelf = 'start';
             }
         }
 
-        function end() {
+        function move(e) { last = { clientX: e.clientX, clientY: e.clientY }; update(); }
+
+        var timer = setInterval(function () { if ((wide || tall) && edgeScroll(last.clientY)) { update(); } }, 30);
+
+        function finish() {
             grip.removeEventListener('pointermove', move);
             grip.removeEventListener('pointerup', end);
-            grip.removeEventListener('pointercancel', end);
+            grip.removeEventListener('pointercancel', cancel);
+            document.removeEventListener('keydown', key_, true);
+            window.removeEventListener('scroll', update);
+            clearInterval(timer);
             document.body.classList.remove('dg-sizing');
-            save();
+            busy = false;
+        }
+
+        function end() {
+            finish();
+            if (state.span[id] === before.span && state.height[id] === before.height) { applySize(el); return; }
+            takeOver();
+            boxes().forEach(applySize);
+            saveOrder();
+        }
+
+        function cancel() {
+            finish();
+            put(state.span, before.span);
+            put(state.height, before.height);
+            applySize(el);
+        }
+
+        function key_(e) {
+            if (e.key !== 'Escape') { return; }
+            e.preventDefault(); e.stopPropagation();
+            if (grip.hasPointerCapture(ev.pointerId)) { grip.releasePointerCapture(ev.pointerId); }
+            cancel();
         }
 
         grip.setPointerCapture(ev.pointerId);
         grip.addEventListener('pointermove', move);
         grip.addEventListener('pointerup', end);
-        grip.addEventListener('pointercancel', end);
+        grip.addEventListener('pointercancel', cancel);
+        document.addEventListener('keydown', key_, true);
+        window.addEventListener('scroll', update);
     }
 
     function reset() {
         if (state.locked) { return; }
-        state = { order: [], span: {}, height: {}, row: {}, rows: {}, fill: false, locked: false };
+        state = blank();
         try { localStorage.removeItem(key()); } catch (e) { /* nothing saved anyway */ }
         box.classList.remove('dg-fill');
         // Back to the page's own order: the order the widgets had when the page was built.
@@ -273,49 +424,28 @@ var DashGrid = (function () {
 
     var SHORT_PX = 180;   // a full-width widget this low (an empty list, a few rows) can share its row
     var SHORT_PER_ROW = 3;   // at most this many short full-width widgets in one row
-    var TALL_RATIO = 0.5;   // a widget lower than this share of its row's tallest goes to the next row
-
-    // How to stack widgets beside a tall one in the `width` columns it leaves: try 1 .. width widgets per stacked row (each must
-    // get the columns it needs), add rows until the stack is as high as the tall widget, and keep the try that leaves the least
-    // empty area (in columns x pixels).
-    function stackPlan(tall, rest, width, cols, gap) {
-        var best = null;
-        for (var per = 1; per <= Math.min(width, rest.length); per++) {
-            var rows = [], h = 0, i = 0, used = tall.h * tall.need;
-            while (i < rest.length && h < tall.h) {
-                var row = rest.slice(i, i + per);
-                if (row.some(function (it) { return it.need > Math.floor(width / row.length); })) { break; }   // the rest go below
-                i += per;
-                h += (rows.length ? gap : 0) + Math.max.apply(null, row.map(function (it) { return it.h; }));
-                row.forEach(function (it) { used += it.h * width / row.length; });
-                rows.push(row);
-            }
-            if (!rows.length) { continue; }
-            var empty = cols * Math.max(tall.h, h) - used;
-            if (!best || empty < best.empty) { best = { rows: rows, left: rest.slice(i), empty: empty }; }
-        }
-        return best;
-    }
+    var TALL_RATIO = 0.5;   // two widgets share a row only if the lower one is at least this share of the higher one
 
     // The columns a widget needs to show its content without scrolling sideways: measured at one column, where a table that
     // does not fit overflows its body.
     function needColumns(el, cols) {
         var body = el.querySelector('.section-body');
         if (!body) { return 1; }
-        var cs = getComputedStyle(box);
-        var gap = parseFloat(cs.columnGap) || 0;
-        var unit = parseFloat(cs.gridTemplateColumns.split(' ')[0]) || el.getBoundingClientRect().width;
+        var gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+        var unit = unitWidth();
         var px = el.getBoundingClientRect().width + Math.max(0, body.scrollWidth - body.clientWidth);
         return Math.max(1, Math.min(cols, Math.ceil((px + gap) / (unit + gap) - 0.01)));
     }
 
     // Measure every widget, then lay them out in rows that fill the width.
     function autoSort() {
-        if (state.locked) { return; }
+        if (state.locked || busy) { return; }
         var cols = columns();
-        var gap = parseFloat(getComputedStyle(box).rowGap) || 0;
+        // Start from the order the viewer had before the first sort, so sorting again never drifts.
+        var base = state.auto && state.base.length ? state.base.slice() : boxes().map(function (el) { return el.getAttribute('data-box'); });
         state.height = {}; state.span = {}; state.row = {}; state.rows = {}; state.fill = false;
-        box.classList.remove('dg-fill');   // measure natural heights, not stretched ones
+        state.order = base;
+        applyAll();   // that order, no saved sizes, not stretched: measure natural heights
         // A widget the page hides for now (display none) cannot be measured: it keeps its own default size and goes after the others.
         var els = boxes().filter(function (el) {
             if (getComputedStyle(el).display !== 'none') { return true; }
@@ -323,74 +453,74 @@ var DashGrid = (function () {
             return false;
         });
         els.forEach(function (el) { el.style.gridRow = ''; el.style.gridColumn = 'span 1'; });
-        var items = els.map(function (el, i) {
-            return { el: el, id: el.getAttribute('data-box'), i: i, need: cols < 2 ? 1 : needColumns(el, cols), wide: el.classList.contains('wide') };
+        var items = els.map(function (el) {
+            var folded = el.classList.contains('collapsed');
+            return { el: el, id: el.getAttribute('data-box'), need: cols < 2 || folded ? 1 : needColumns(el, cols), wide: el.classList.contains('wide') };
         });
-        // Heights at the width each widget will roughly get: what it needs, or the full row for a full-width one.
-        items.forEach(function (it) { it.el.style.gridColumn = it.wide ? '1 / -1' : 'span ' + it.need; });
-        items.forEach(function (it) { it.h = it.el.getBoundingClientRect().height; });
-        state.order = [];
-        // One row of widgets sharing `width` columns: each gets the columns it needs, the spare ones go round in order.
-        // `pin` starts the row in column 1.
-        function place(row, width, pin) {
-            var spans = row.map(function (it) { return Math.min(it.need, width); });
-            var spare = width - spans.reduce(function (a, b) { return a + b; }, 0);
-            for (var k = 0; spare > 0; k = (k + 1) % row.length, spare--) { spans[k]++; }
-            row.forEach(function (it, k) {
-                state.order.push(it.id);
-                state.span[it.id] = cols < 2 ? 0 : spans[k];
-                if (pin && k === 0 && row.length > 1) { state.row[it.id] = true; }
-            });
-        }
-        function needs(row) { return row.reduce(function (a, it) { return a + it.need; }, 0); }
-        // Tallest first; a widget that does not fit the columns left, or is less than half as high as the row's first,
-        // starts a new row.
-        function narrowRows(list) {
-            var cur = null, out = [];
-            list.forEach(function (it) {
-                if (!cur || needs(cur) + it.need > cols || it.h < cur[0].h * TALL_RATIO) { cur = []; out.push(cur); }
-                cur.push(it);
-            });
+
+        function sum(row) { return row.reduce(function (a, it) { return a + it.need; }, 0); }
+        // One row of widgets sharing all the columns: each gets the columns it needs, the spare ones go round in order.
+        function spans(row) {
+            var out = row.map(function (it) { return Math.min(it.need, cols); });
+            for (var k = 0, spare = cols - sum(row); spare > 0; k = (k + 1) % row.length, spare--) { out[k]++; }
             return out;
         }
-        // Empty area of rows that share the columns out evenly (columns x pixels).
-        function rowsEmpty(rows) {
-            return rows.reduce(function (sum, row) {
-                var hi = Math.max.apply(null, row.map(function (it) { return it.h; }));
-                return sum + row.reduce(function (a, it) { return a + (hi - it.h) * cols / row.length; }, 0);
-            }, 0);
-        }
-        if (cols < 2) {
-            items.forEach(function (it) { place([it], 1, false); });
-        } else {
-            var narrow = items.filter(function (it) { return !it.wide; });
-            narrow.sort(function (a, b) { return (b.h - a.h) || (a.i - b.i); });
-            // Stack beside the tallest when that leaves less empty area than plain rows do.
-            if (narrow.length > 1 && narrow[0].need < cols) {
-                var tall = narrow[0], width = cols - tall.need;
-                var plan = stackPlan(tall, narrow.slice(1), width, cols, gap);
-                if (plan && plan.empty + rowsEmpty(narrowRows(plan.left)) < rowsEmpty(narrowRows(narrow))) {
-                    state.order.push(tall.id);
-                    state.span[tall.id] = tall.need;
-                    state.row[tall.id] = true;
-                    if (plan.rows.length > 1) { state.rows[tall.id] = plan.rows.length; }
-                    plan.rows.forEach(function (row) { place(row, width, false); });   // auto-placement puts them beside it
-                    narrow = plan.left;
+        // Rows in the viewer's order: the first widget not placed yet starts a row; later ones join it while they fit.
+        function pack() {
+            // Heights at the width each widget will roughly get: what it needs, or the full row for a full-width one.
+            items.forEach(function (it) { it.el.style.gridColumn = it.wide ? '1 / -1' : 'span ' + it.need; });
+            items.forEach(function (it) { it.h = it.el.getBoundingClientRect().height; it.alone = it.wide && it.h > SHORT_PX; });
+            var left = items.slice(), rows = [];
+            while (left.length) {
+                var row = [left.shift()], lo = row[0].h, hi = row[0].h;
+                for (var i = 0; cols > 1 && !row[0].alone && i < left.length; i++) {
+                    var it = left[i];
+                    var shortWide = it.wide || row.some(function (r) { return r.wide; });
+                    if (it.alone || sum(row) + it.need > cols || (shortWide && row.length >= SHORT_PER_ROW)) { continue; }
+                    if (Math.min(lo, it.h) < Math.max(hi, it.h) * TALL_RATIO) { continue; }
+                    row.push(it); lo = Math.min(lo, it.h); hi = Math.max(hi, it.h);
+                    left.splice(i--, 1);
                 }
+                rows.push(row);
             }
-            var rows = narrowRows(narrow);
-            // Short full-width widgets share a row, up to SHORT_PER_ROW of them, as far as the columns they need allow.
-            var group = null, perRow = Math.min(SHORT_PER_ROW, cols);
-            items.filter(function (it) { return it.wide; }).forEach(function (it) {
-                if (it.h > SHORT_PX) { rows.push([it]); return; }
-                if (!group || group.length >= perRow || needs(group) + it.need > cols) { group = []; rows.push(group); }
-                group.push(it);
-            });
-            rows.forEach(function (row) { place(row, cols, true); });
+            return rows;
         }
-        state.fill = true;
-        applyAll();
+
+        var rows;
+        for (var round = 0; ; round++) {
+            rows = pack();
+            state.order = []; state.span = {}; state.row = {};
+            rows.forEach(function (row) {
+                var s = spans(row);
+                row.forEach(function (it, k) {
+                    state.order.push(it.id);
+                    if (cols > 1) { state.span[it.id] = s[k] === cols ? FULL : s[k]; }
+                    if (cols > 1 && k === 0 && row.length > 1) { state.row[it.id] = true; }
+                });
+            });
+            state.fill = true;
+            state.cols = cols;
+            applyAll();
+            // A table can need a little more than it did when measured: give such a widget one more column and pack again.
+            var tight = items.filter(function (it) {
+                var body = it.el.querySelector('.section-body');
+                return body && body.offsetParent && it.need < cols && body.scrollWidth - body.clientWidth > 1;
+            });
+            if (!tight.length || round >= 2) { break; }
+            tight.forEach(function (it) { it.need++; });
+            state.fill = false;
+            box.classList.remove('dg-fill');
+        }
+        state.auto = true;
+        state.base = base;
         save();
+    }
+
+    // After the window changed size, or when the page opens: sort again if Auto sort's own arrangement was made for another
+    // number of columns, else put the saved sizes on again.
+    function refit() {
+        if (state.auto && !state.locked && state.cols && state.cols !== columns()) { autoSort(); }
+        else { boxes().forEach(applySize); }
     }
 
     var original = [];
@@ -416,7 +546,7 @@ var DashGrid = (function () {
             });
             var grip = document.createElement('div');
             grip.className = 'dg-resize';
-            grip.title = 'Drag to resize (width in columns, height free). Double-click: original size';
+            grip.title = 'Drag to resize (width in columns, height free). Escape cancels. Double-click: original size';
             grip.addEventListener('pointerdown', function (ev) {
                 if (state.locked || ev.button !== 0) { return; }
                 ev.preventDefault();
@@ -425,12 +555,13 @@ var DashGrid = (function () {
             grip.addEventListener('dblclick', function () {
                 if (state.locked) { return; }
                 var id = el.getAttribute('data-box');
+                takeOver();
                 delete state.span[id];
                 delete state.height[id];
                 delete state.row[id];
                 delete state.rows[id];
-                applySize(el);
-                save();
+                boxes().forEach(applySize);
+                saveOrder();
             });
             el.appendChild(grip);
         });
@@ -481,6 +612,15 @@ var DashGrid = (function () {
         load();
         applyAll();
         showLock();
+        // A page still fetching its content cannot be measured, and may fold empty widgets as the answers come in: sorting that
+        // would happen by itself waits until LOAD_MS after the page opened.
+        var readyAt = Date.now() + LOAD_MS, pending = null;
+        function sortWhenReady() {
+            clearTimeout(pending);
+            var wait = readyAt - Date.now();
+            if (wait <= 0) { autoSort(); } else { pending = setTimeout(autoSort, wait); }
+        }
+
         // Folding or opening a widget (the page toggles "collapsed") re-runs Auto sort while its layout is in use.
         if (window.MutationObserver) {
             var folded = {};
@@ -492,14 +632,17 @@ var DashGrid = (function () {
                     var id = m.target.getAttribute('data-box'), now = m.target.classList.contains('collapsed');
                     if (folded[id] !== now) { folded[id] = now; changed = true; }
                 });
-                if (changed && state.fill && !state.locked) { autoSort(); }
+                if (changed && state.auto && !state.locked) { sortWhenReady(); }
             }).observe(box, { attributes: true, attributeFilter: ['class'], subtree: true });
         }
         var timer = null;
         window.addEventListener('resize', function () {
             clearTimeout(timer);
-            timer = setTimeout(function () { boxes().forEach(applySize); }, 100);
+            timer = setTimeout(refit, 150);
         });
+        // A sorted layout opened in a window of another width is sorted again once the page has had time to fill its widgets.
+        if (state.fill && !state.cols) { state.cols = columns(); }   // saved before this was kept: assume it fits
+        if (state.auto && !state.locked && state.cols !== columns()) { sortWhenReady(); }
     }
 
     return { init: init };
