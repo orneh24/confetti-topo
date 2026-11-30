@@ -79,6 +79,7 @@ td.notes .pill { margin-right: 4px; }
                 <button type="button" class="linklike" onclick="resetFilters()">reset filters</button>
                 <button type="button" class="linklike" onclick="exportCsv()" title="Download the events shown now as a CSV file">export CSV</button>
             </div>
+            <div class="hint" id="window-bar" hidden><span id="window-text"></span> <button type="button" class="linklike" onclick="clearWindow()">Clear</button></div>
             <div class="chg-tiles" id="tiles"></div>
         </div>
     </div>
@@ -242,6 +243,7 @@ function visibleEvents() {
     var noFlap = document.getElementById('f-noflap').checked;
     return events.filter(function (e) {
         if (noFlap && flaps[e.id]) { return false; }
+        if (timeWindow) { var at = new Date(e.at).getTime(); if (at <= timeWindow.from || at > timeWindow.to) { return false; } }
         if (dev && String(e.device_id) !== dev) { return false; }
         if (type && e.type !== type) { return false; }
         if (change && e.change !== change) { return false; }
@@ -253,6 +255,26 @@ function visibleEvents() {
         return true;
     });
 }
+
+// /changes?from=<ms>&to=<ms> (a bar of the Dashboard's activity chart) shows only that time. Anything else is ignored.
+var timeWindow = (function () {
+    var q = new URLSearchParams(window.location.search), from = q.get('from') || '', to = q.get('to') || '';
+    if (!/^\d{1,15}$/.test(from) || !/^\d{1,15}$/.test(to) || +to <= +from) { return null; }
+    return { from: +from, to: +to };
+})();
+function showWindow() {
+    var bar = document.getElementById('window-bar');
+    bar.hidden = !timeWindow;
+    if (!timeWindow) { return; }
+    document.getElementById('window-text').textContent = 'Showing only ' + new Date(timeWindow.from).toLocaleString() +
+        ' to ' + new Date(timeWindow.to).toLocaleString();
+}
+function dropWindow() {
+    timeWindow = null;
+    window.history.replaceState(null, '', window.location.pathname);
+    showWindow();
+}
+function clearWindow() { dropWindow(); render(); }
 
 function setDeviceFilter(id) { document.getElementById('f-device').value = id === null ? '' : String(id); render(); }
 
@@ -281,6 +303,7 @@ function exportCsv() {
 function resetFilters() {
     ['f-device', 'f-type', 'f-change', 'f-severity', 'f-q'].forEach(function (id) { document.getElementById(id).value = ''; });
     document.getElementById('f-noflap').checked = false;
+    dropWindow();
     if (val('f-hours') !== '24') { document.getElementById('f-hours').value = '24'; load(); } else { render(); }
 }
 
@@ -562,6 +585,11 @@ document.addEventListener('keydown', function (ev) {
     if (!m || m.style.display !== 'block') { closePane(); }
 }, true);
 
+// A time older than 23 h needs a longer window than the default, so that its first changes are loaded.
+if (timeWindow && Date.now() - timeWindow.from > 23 * 3600000) {
+    document.getElementById('f-hours').value = Date.now() - timeWindow.from > 167 * 3600000 ? '720' : '168';
+}
+showWindow();
 load();
 setInterval(load, 15000);
 </script>

@@ -46,8 +46,16 @@ def adopt(conn, ip, sysname, seen_from):
     return device_id
 
 
+def _short_name(name):
+    """"SW-1.lab.local" -> "sw-1". An IP address used as a name has no short form."""
+    name = (name or "").strip().lower()
+    return name if _valid_ip(name) else name.split(".")[0]
+
+
 def unknown_neighbors(conn):
-    """LLDP neighbors whose advertised mgmt IP matches no known device."""
+    """LLDP neighbors whose advertised mgmt IP matches no known device. same_name lists the known devices
+    with the same short system name: only a hint that "add" may make a duplicate (constraint 48). It is worked
+    out here on every read, never stored, and never used to match or merge."""
     rows = conn.execute(
         """SELECT l.remote_mgmt_ip AS ip, MAX(l.remote_sysname) AS sysname,
                   GROUP_CONCAT(d.hostname || ' ' || l.local_if, ', ') AS seen_on
@@ -57,4 +65,8 @@ def unknown_neighbors(conn):
                              WHERE a.kind = 'mgmt_ip' AND a.value = l.remote_mgmt_ip)
            GROUP BY l.remote_mgmt_ip ORDER BY l.remote_mgmt_ip"""
     ).fetchall()
-    return [dict(r) for r in rows if _valid_ip(r["ip"])]
+    names = {}
+    for d in conn.execute("SELECT id, hostname FROM devices ORDER BY hostname, id"):
+        if _short_name(d["hostname"]):
+            names.setdefault(_short_name(d["hostname"]), []).append({"id": d["id"], "hostname": d["hostname"]})
+    return [dict(r, same_name=names.get(_short_name(r["sysname"]), [])) for r in rows if _valid_ip(r["ip"])]

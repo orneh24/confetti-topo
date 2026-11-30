@@ -338,6 +338,22 @@ their links grey. Three per-browser toggles (`confetti-topo-cmp-group`, `-cmp-on
 drops unchanged unknown and subnet nodes left without a link). A changed unknown node is never folded into "N unknown"; bundles are off.
 Compare and History exclude each other. While either is on (`readOnlyView`), no node place is saved and Re-arrange does nothing.
 
+### Dashboard
+
+`templates/dashboard.html`, browser only. (Changed 2026-11-30.)
+- **Summary tiles** show in every layout and are links: Devices opens the Devices page; Poll failing and Not answering ping show the
+  Devices widget with "Problems only" for this view (the saved choice is not changed); Sessions down and Server open their widgets.
+- **Default arrangement**: page CSS only (container queries on the widget grid, at most 5 columns). A saved layout and "Reset layout"
+  work as before. Sessions, Open conflicts, Unknown LLDP and Map changes start folded while empty; a saved Collapse / Expand wins.
+- **Stale data**: every refresh request fails on an error answer or after 10 s; a bar then names what failed and marks those widgets.
+- **Actions**: "add" and "Poll now" report the result, and a second click while one runs does nothing. A neighbor whose short name a
+  known device has shows "possibly <device>" and asks before it is added (constraint 48).
+- **Events**: the latest 200, one row per device, type and item (an LLDP item is the port) with a count and the first time; 15 rows.
+  "Show every change" turns it off (`confetti-topo-dashboard-group-events`).
+- **Map changes**: says what changed (`static/compare.js` `buildCompare` over two snapshots) and has a compare link.
+- A **failing** pill's tooltip gives the reason. A bar of the activity chart opens `/changes?from=<ms>&to=<ms>` (Recent changes shows
+  only that time, with Clear; bad values are ignored).
+
 ### Syslog
 
 `app/syslog_server.py` (a daemon thread, `TOPO_SYSLOG_ENABLED` default true, UDP `TOPO_SYSLOG_PORT` 514) stores what devices say in `syslog`,
@@ -509,7 +525,7 @@ topo/
                          base.html's .dos-menubar / .dos-fkeys / .dos-help, a row cursor, and one keydown IIFE at
                          the end of theme.js that does nothing in any other layout; same block as in confetti-traffic). Loaded AFTER theme.css
   static/confetti-links.js — the header shortcut buttons to the other Confetti projects (URLs from the Settings page, `GET /api/settings/links`); opens in a new tab; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
-  static/dashgrid.js   — the dashboard's (and device page's, `page: 'device'`; the saved key is `<prefix>-<page>-layout`) movable/resizable widgets (`data-box` is the attribute name, kept): drag a `.section[data-box]` by its header (pointer events on `document`, not pointer capture: moving the node in the DOM drops the capture), drag the corner grip to resize (width snaps to grid columns, height free); a widget dropped on the middle band of another (outlined `dg-join`) shares that row with it and the widgets already on it, the columns split between them (`joinRow`, the first is pinned to column 1 via `state.row`); while dragging, a `.dg-ghost` clone follows the pointer and the original stays in the grid as a grid-pattern drop place (`.dg-drag`); a drop in a row's empty space (`emptySpace`: right of its last widget or left of its first) puts the widget beside that row's widgets; "Reset layout" button and, when the page passes `autoSort: true`, an "Auto sort layout" button (`autoSort()`: drops saved sizes, puts the non-full-width widgets in rows of similar height, widens a last short row to fill it, gives each widget at least the columns its content needs (`needColumns`, no sideways scroll), stacks widgets beside the tallest one when that leaves less empty space (it spans their grid rows: `state.rows`, `stackPlan`), lets up to three short `.wide` widgets share a row and stretches every widget to its row height (`state.fill`); best effort; a widget hidden at the time (display none) is skipped and keeps its default size); a "Lock layout" button (`state.locked`, saved with the layout) stops moving, resizing, Reset, Auto sort and the re-sort on fold until "Unlock layout"; saved per browser in `confetti-topo-dashboard-layout`. Injects its own CSS; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
+  static/dashgrid.js   — the dashboard's (and device page's, `page: 'device'`; the saved key is `<prefix>-<page>-layout`) movable and resizable widgets (`data-box` is the attribute name, kept). Move: drag a `.section[data-box]` by its header (pointer events on `document`, not pointer capture: moving the node in the DOM drops the capture); a `.dg-ghost` clone follows the pointer and the original stays as the drop place (`.dg-drag`); a drop on the middle band of another widget (outlined `dg-join`) shares a row with it and the widgets that were on its row when the drag began, each getting the columns its content needs (`joinRow`, the first pinned to column 1 via `state.row`); a drop in a row's empty space (`emptySpace`) puts it beside that row. Resize: drag the corner (width snaps to whole columns, all columns is kept as the full row at any width, height free; only the direction dragged is saved, 6 px slack; a widget with its own height is not stretched; a widget at the right edge is widened by pushing the corner against the window edge; double-click gives the original size). Drag and resize scroll the page near its edges and Escape cancels them. "Reset layout" and, with `autoSort: true`, "Auto sort layout" (`autoSort()`: drops saved sizes and packs the widgets in their current order: each row starts with the next widget and later ones that fit the free columns and are at least half as high join it; a row is widened to fill the columns, a tall `.wide` widget gets a row of its own, up to three short ones share one, each gets at least the columns its content needs and is stretched to its row height (`state.fill`); a hidden widget is skipped). While the arrangement is Auto sort's own (`state.auto`) it is sorted again on Collapse / Expand and when the window width changes the column count, always from the order before the first sort (`state.base`); moving or resizing ends that (constraint 49). Sorting that happens by itself waits 1.5 s after the page opens. A "Lock layout" button (`state.locked`) stops moving, resizing, Reset, Auto sort and the re-sort until "Unlock layout"; saved per browser in `confetti-topo-dashboard-layout`. Injects its own CSS; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
   static/compare.js    — the topology page's Compare logic (edgeKey, matchEdges, buildCompare), run by node in R59
   static/mapgeo.js     — the topology page's geometry: AS area boxes (asAreas) and where a far shared unknown node may go; run by node in R62, R63
   static/ctxmenu.js    — right-click menus, loaded once by base.html (menu CSS at the end of layout.css); the SAME file as in confetti-traffic, copy it by hand and keep the two identical. A row carries data-ctx="<type>" and the page calls ctxMenu.register(type, fn(el, ev)); `ctxMenu.extend(fn(target, ev))` adds items to every menu (colresize.js); one document-level listener finds the row. Fill data-* attributes with ctxMenu.attr(), never esc(). A destructive item is `danger: true`, goes last and must ask confirm() (R29 fails a page that has one without). Used by every page: rows and a `page` menu for empty space (`document.documentElement.setAttribute('data-ctx', 'page')`; header/nav/footer keep the browser menu) on the dashboard, devices, device (one `row` menu per table body), conflicts, settings and changes pages, and the topology map (ctxMenu.open from vis's `oncontext`). Rows are looked up by id when the menu opens, because the tables are rebuilt on every refresh; a destructive item reuses the page's own confirming function. R29 checks it
@@ -524,7 +540,7 @@ topo/
   static/theme.js      — THEMES + LAYOUTS lists and the two header dropdowns (confetti-topo-theme,
                          confetti-topo-layout in localStorage), themeColor() for canvas colours,
                          confettiBlast(), Shuffle, the header health dot
-  static/vendor/       — vis-network/ (vendored pinned version, no CDN), codemirror/ (the template editor)
+  static/vendor/       — vis-network/ (vendored 10.1.5, no CDN; how to update: docs/TOPOLOGY-MAPPING.md §9), codemirror/ (the template editor)
   seed/devices.yaml.sample
   services/ — confetti-topo.initd, login-setup.sh, topo-backup.sh
   scripts/  — topo-setup.sh, topo-update.sh, topo-db.sh (database backup/list/env/restore on the VM), seed_mock_lab.py (fake lab in a new scratch DB),
@@ -574,6 +590,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     several sites (`seed_mock_lab.py` makes only the site `lab`, so set more sites in that scratch copy), to see the site
     boxes, the space between sites and Bundle site links.
   - Report the result per layout and name any layout not tested. A quick look is not "tested": say it was only a quick look.
+- Do not test phone or tablet screen sizes, or touch-only use cases (tap, swipe, long press, pinch). Test with a
+  desktop browser window, mouse and keyboard.
 - Always restart the dev server when a change needs it to take effect (the app
   reads templates and Python code only at start), and check that the running
   copy serves the change, before telling the user to look at it.
@@ -764,6 +782,17 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     the viewer's own saved layout, so avoiding it meant that layout was never picked and the last one could repeat. The state keeps
     it as `last` when a new theme is picked (`static/theme.js`; the same fix is in confetti-traffic's four pages). Checked by R65.
 
+48. **A same name is only a hint.** `lldp_crawl.unknown_neighbors` reports `same_name` (known devices with the neighbor's short system
+    name; an IP address used as a name has none). It is worked out on each read, never stored, and never matches or merges (constraints
+    1, 13, 16). The Dashboard asks before "add", because adding makes a second, separate device. `adopt` and auto-adopt are unchanged.
+    The Devices page's "add" does not ask yet. Checked by R66.
+
+49. **A saved widget size never decides how many columns the grid has, and only Auto sort's own arrangement is sorted again.**
+    `dashgrid.js` `columns()` takes the widgets' sizes off before counting (a span set on a wide window adds grid columns on a narrow
+    one). A window resize, a reload at another width and folding a widget re-run Auto sort only while `state.auto`; moving or resizing
+    ends that (`takeOver`), so a size the viewer set is never sorted away. Row pins apply only at the column count they were made for
+    (`state.cols`). Old saved layouts keep working. The file is the same in confetti-traffic. Checked by R67 and R67-sync.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -780,7 +809,9 @@ Find / Test login storing nothing, failed-poll reasons (R55), the managed Confet
 not supported tasks and task results (R61, constraint 43), AS area boxes (R62, 44) and shared unknown nodes (R63, 45);
 the map name (R64, constraint 46);
 Shuffle layout picks (R65, constraint 47);
-the next constraint (48) takes `R66`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+the same-name hint on an unknown LLDP neighbor (R66, constraint 48);
+the dashboard grid's column count and re-sort rules (R67, constraint 49; `R67-sync`: `dashgrid.js` is the same in both repos);
+the next constraint (50) takes `R68`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

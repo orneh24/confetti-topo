@@ -3,6 +3,44 @@
 {% block head %}
 <style>
 .note { margin-top: 10px; }
+/* Shown while the last refresh failed: what is on screen may be old. */
+.stale-bar { margin: 10px 24px 0; padding: 7px 12px; border: 1px solid var(--red); background: var(--red-bg); color: var(--text); font-size: 12px; }
+.section.stale { outline: 1px dashed var(--red); outline-offset: -1px; }
+a.act-bar:hover, a.act-bar:focus-visible { background: var(--bg-hover); }
+.grp-n { margin-left: 6px; }
+/* A link inside a coloured pill takes the pill's text colour, or it cannot be read in some layouts. */
+:root .pill a, :root[data-layout] .pill a { color: inherit; text-decoration: underline; }
+table td.wrap-any { white-space: normal; overflow-wrap: anywhere; }
+/* The default arrangement. It follows the width of the widget grid (not of the window: Modern has a side menu), so a span is
+   never wider than the columns there are. The grid has 5 columns at most. A size the viewer sets (dashgrid.js) wins. */
+.container { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(max(320px, calc((100% - 72px) / 5)), 1fr)); }
+/* One column (a phone): the two widgets with long rows wrap their text rather than scroll further sideways. */
+@container (max-width: 671px) {
+    [data-box="map-changes"] table.compact td, [data-box="lldp-unknown"] table.compact td, [data-box="lldp-unknown"] .pill { white-space: normal; overflow-wrap: anywhere; }
+    [data-box="lldp-unknown"] table.compact td button { white-space: nowrap; overflow-wrap: normal; }
+}
+/* The repeat count wraps between words only, never inside a date. */
+.section .grp-n { overflow-wrap: normal; word-break: normal; }
+@container (min-width: 672px) {
+    .section[data-box="lldp-unknown"], .section[data-box="map-changes"] { grid-column: 1 / -1; }
+}
+@container (min-width: 1000px) {
+    .section.wide[data-box="sessions"] { grid-column: span 2; }
+    .section.wide[data-box="conflicts"] { grid-column: span 1; }
+}
+@container (min-width: 1340px) {
+    .section.wide[data-box="conflicts"] { grid-column: span 2; }
+    .section[data-box="system"], .section[data-box="services"] { grid-column: span 2; }
+}
+@container (min-width: 1680px) {
+    .section.wide[data-box="conflicts"] { grid-column: span 2; }
+    .section.wide[data-box="activity"] { grid-column: span 1; }
+    .section.wide[data-box="devices"] { grid-column: span 3; }
+    .section[data-box="system"], .section[data-box="services"] { grid-column: span 1; }
+    .section.wide[data-box="events"] { grid-column: span 3; }
+    .section[data-box="map-changes"] { grid-column: span 2; }
+    .section[data-box="lldp-unknown"] { grid-column: span 3; }
+}
 table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
 /* Activity chart: one bar per hour, stacked by severity; colours come from the theme variables. */
 .act-bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; }
@@ -21,33 +59,43 @@ table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
 </style>
 {% endblock %}
 {% block kpis %}
-<!-- Modern layout only: the summary before the detail. Filled by loadKpis()
-     from data the page already polls. Hidden in the other layouts. -->
+<!-- The summary before the detail, in every layout. Filled by loadKpis() from data the page already polls. -->
 <div class="kpi-row" id="kpi-row">
-    <div class="kpi"><div class="kpi-label">Devices</div><div class="kpi-value" id="kpi-dev">&ndash;</div><div class="kpi-sub" id="kpi-dev-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Poll failing</div><div class="kpi-value" id="kpi-fail">&ndash;</div><div class="kpi-sub" id="kpi-fail-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Not answering ping</div><div class="kpi-value" id="kpi-ping">&ndash;</div><div class="kpi-sub" id="kpi-ping-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Sessions down</div><div class="kpi-value" id="kpi-adj">&ndash;</div><div class="kpi-sub" id="kpi-adj-sub"></div></div>
-    <div class="kpi"><div class="kpi-label">Server</div><div class="kpi-value" id="kpi-srv">&ndash;</div><div class="kpi-sub" id="kpi-srv-sub"></div></div>
+    <a class="kpi" href="/devices" data-kpi="dev" title="Open the Devices page"><div class="kpi-label">Devices</div><div class="kpi-value" id="kpi-dev">&ndash;</div><div class="kpi-sub" id="kpi-dev-sub"></div></a>
+    <a class="kpi" href="#devices" data-kpi="fail" title="Show the devices with problems"><div class="kpi-label">Poll failing</div><div class="kpi-value" id="kpi-fail">&ndash;</div><div class="kpi-sub" id="kpi-fail-sub"></div></a>
+    <a class="kpi" href="#devices" data-kpi="ping" title="Show the devices with problems"><div class="kpi-label">Not answering ping</div><div class="kpi-value" id="kpi-ping">&ndash;</div><div class="kpi-sub" id="kpi-ping-sub"></div></a>
+    <a class="kpi" href="#sessions" data-kpi="adj" title="Go to the sessions and VPNs that are down"><div class="kpi-label">Sessions down</div><div class="kpi-value" id="kpi-adj">&ndash;</div><div class="kpi-sub" id="kpi-adj-sub"></div></a>
+    <a class="kpi" href="#services" data-kpi="srv" title="Go to Services"><div class="kpi-label">Server</div><div class="kpi-value" id="kpi-srv">&ndash;</div><div class="kpi-sub" id="kpi-srv-sub"></div></a>
 </div>
 {% endblock %}
 {% block content %}
+<div class="stale-bar" id="stale-bar" role="alert" hidden></div>
 <div class="container">
-    <div class="section" data-box="system">
-        <div class="section-header"><span>System</span></div>
+    <div class="section wide" data-box="sessions">
+        <div class="section-header"><span>Sessions and VPNs down / flapping <span id="ses-count"></span></span></div>
         <div class="section-body">
-            <div id="time-body"><div class="kv"><span class="k">loading</span></div></div>
-            <div id="system-body"><div class="kv"><span class="k">loading</span></div></div>
+            <table class="striped compact">
+                <thead><tr><th>Device</th><th>Proto</th><th>Peer</th><th>AS / area / tunnel</th><th>State</th></tr></thead>
+                <tbody id="ses-rows"></tbody>
+            </table>
+            <div class="empty" id="ses-empty" style="display:none">all BGP/OSPF sessions and VPN tunnels are up and steady</div>
         </div>
     </div>
-    <div class="section" data-box="services">
-        <div class="section-header"><span>Services</span></div>
-        <div class="section-body" id="services-body"><div class="kv"><span class="k">loading</span></div></div>
+    <div class="section wide" data-box="conflicts">
+        <div class="section-header"><span>Open conflicts <span id="con-count"></span></span></div>
+        <div class="section-body">
+            <table class="striped compact">
+                <thead><tr><th>Seen</th><th>Source</th><th>Candidate</th><th>Detail</th></tr></thead>
+                <tbody id="con-rows"></tbody>
+            </table>
+            <div class="empty" id="con-empty" style="display:none">no open conflicts</div>
+            <div class="note"><a href="/conflicts">Open Conflicts page</a></div>
+        </div>
     </div>
     <div class="section wide" data-box="activity">
         <div class="section-header"><span>Activity, last 24 h <span id="act-count"></span></span></div>
         <div class="section-body">
-            <div class="act-bars" id="act-bars" role="img" aria-label="Change events per hour for the last 24 hours"></div>
+            <div class="act-bars" id="act-bars" role="group" aria-label="Change events per hour for the last 24 hours. A bar opens that hour in Recent changes."></div>
             <div class="act-axis"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>
             <div class="act-key"><b class="s-info" style="background:var(--cyan)"></b>info<b style="background:var(--yellow)"></b>warning<b style="background:var(--red)"></b>critical</div>
         </div>
@@ -70,8 +118,20 @@ table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
             <div class="note"><a href="/devices">Open Devices page (all devices, by site)</a></div>
         </div>
     </div>
+    <div class="section" data-box="system">
+        <div class="section-header"><span>System</span></div>
+        <div class="section-body">
+            <div id="time-body"><div class="kv"><span class="k">loading</span></div></div>
+            <div id="system-body"><div class="kv"><span class="k">loading</span></div></div>
+        </div>
+    </div>
+    <div class="section" data-box="services">
+        <div class="section-header"><span>Services</span></div>
+        <div class="section-body" id="services-body"><div class="kv"><span class="k">loading</span></div></div>
+    </div>
     <div class="section wide" data-box="events">
-        <div class="section-header"><span>Events — last 15</span></div>
+        <div class="section-header"><span>Events — latest 15</span>
+            <span class="hdr-actions"><button type="button" class="btn-small" id="ev-group-btn" onclick="toggleGroups()"></button></span></div>
         <div class="section-body">
             <table class="striped">
                 <thead><tr><th>Time</th><th>Sev</th><th>Event</th><th>Detail</th></tr></thead>
@@ -80,25 +140,14 @@ table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
             <div class="empty" id="event-empty" style="display:none">no changes recorded yet</div>
         </div>
     </div>
-    <div class="section wide" data-box="sessions">
-        <div class="section-header"><span>Sessions and VPNs down / flapping <span id="ses-count"></span></span></div>
+    <div class="section" data-box="map-changes">
+        <div class="section-header"><span>Map changes</span></div>
         <div class="section-body">
             <table class="striped compact">
-                <thead><tr><th>Device</th><th>Proto</th><th>Peer</th><th>AS / area / tunnel</th><th>State</th></tr></thead>
-                <tbody id="ses-rows"></tbody>
+                <thead><tr><th>When</th><th>What changed</th><th>Nodes</th><th>Links</th></tr></thead>
+                <tbody id="snap-rows"></tbody>
             </table>
-            <div class="empty" id="ses-empty" style="display:none">all BGP/OSPF sessions and VPN tunnels are up and steady</div>
-        </div>
-    </div>
-    <div class="section wide" data-box="conflicts">
-        <div class="section-header"><span>Open conflicts <span id="con-count"></span></span></div>
-        <div class="section-body">
-            <table class="striped compact">
-                <thead><tr><th>Seen</th><th>Source</th><th>Candidate</th><th>Detail</th></tr></thead>
-                <tbody id="con-rows"></tbody>
-            </table>
-            <div class="empty" id="con-empty" style="display:none">no open conflicts</div>
-            <div class="note"><a href="/conflicts">Open Conflicts page</a></div>
+            <div class="empty" id="snap-empty" style="display:none">no topology snapshots yet</div>
         </div>
     </div>
     <div class="section" data-box="lldp-unknown">
@@ -106,26 +155,17 @@ table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
             <span class="hdr-actions"><button type="button" class="btn-small" id="unk-more" style="display:none" onclick="toggleCap('unk')"></button></span></div>
         <div class="section-body">
             <table class="striped compact">
-                <thead><tr><th>IP</th><th>Name</th><th>Seen on</th><th></th></tr></thead>
+                <thead><tr><th></th><th>IP</th><th>Name</th><th>Seen on</th></tr></thead>
                 <tbody id="unk-rows" class="capped"></tbody>
             </table>
             <div class="empty" id="unk-empty" style="display:none">every LLDP neighbor is a known device</div>
-        </div>
-    </div>
-    <div class="section" data-box="map-changes">
-        <div class="section-header"><span>Map changes</span></div>
-        <div class="section-body">
-            <table class="striped compact">
-                <thead><tr><th>When</th><th>Nodes</th><th>Links</th></tr></thead>
-                <tbody id="snap-rows"></tbody>
-            </table>
-            <div class="empty" id="snap-empty" style="display:none">no topology snapshots yet</div>
         </div>
     </div>
 </div>
 {% endblock %}
 {% block scripts %}
 <script src="/static/dashgrid.js"></script>
+<script src="/static/compare.js"></script>
 <script>
 DashGrid.init({ container: '.container', prefix: 'confetti-topo', autoSort: true });
 function kv(k, v, cls) {
@@ -173,6 +213,8 @@ function renderTime(data) {
 // Called by theme.js's pollHealth() on every page; data is null when the
 // server is unreachable. The header dot and text are handled there.
 window.onHealth = function (data) {
+    healthDown = !data;
+    showStale();
     renderKpiServer(data);
     if (!data) { return; }
     var services = '';
@@ -205,7 +247,7 @@ window.onHealth = function (data) {
     document.getElementById('system-body').innerHTML = system;
 };
 
-// Summary tiles, shown by the Modern layout only (hidden by CSS elsewhere).
+// Summary tiles.
 function setKpi(id, value, cls, sub) {
     var v = document.getElementById('kpi-' + id);
     v.textContent = value;
@@ -263,7 +305,8 @@ var DEV_COLUMNS = [
     { key: 'poll', label: 'Poll', val: pollRank,
       cell: function (d) {
           return isUnpolled(d) || !d.enabled ? '<span class="pill idle">not polled</span>'
-              : (d.fail_count > 0 ? '<span class="pill bad" title="' + d.fail_count + ' failed in a row">failing</span>'
+              : (d.fail_count > 0 ? '<span class="pill bad" title="' + ctxMenu.attr(d.fail_count + ' failed in a row' +
+                     (d.last_poll_error ? ': ' + d.last_poll_error : '')) + '">failing</span>'
                  : (d.failed_tasks || []).length ? '<span class="pill running" title="' + ctxMenu.attr('failed: ' + d.failed_tasks.join(', ')) + '">partly</span>'
                  : (d.last_poll_ok ? '<span class="pill ok">ok</span>' : '<span class="pill idle">waiting</span>'));
       } },
@@ -338,14 +381,18 @@ function toggleCap(name) {
 
 // "Problems only": just the devices that are down, failing to poll or off their template. A long list starts that way.
 var PROB_KEY = 'confetti-topo-dashboard-problems';
+var problemsView = null;   // set by a summary box: "Problems only" for this visit, the saved choice stays
 function isProblem(d) { return d.reachable === 0 || (!isUnpolled(d) && (d.fail_count > 0 || (d.failed_tasks || []).length > 0)) || d.drift_status === 'drifted'; }
 function problemsOn() {
+    if (problemsView !== null) { return problemsView; }
     var saved = null;
     try { saved = localStorage.getItem(PROB_KEY); } catch (e) { saved = null; }
     return saved === null ? devList.length > 20 : saved === '1';
 }
 function toggleProblems() {
-    try { localStorage.setItem(PROB_KEY, problemsOn() ? '0' : '1'); } catch (e) { /* not remembered */ }
+    var next = !problemsOn();
+    problemsView = null;
+    try { localStorage.setItem(PROB_KEY, next ? '1' : '0'); } catch (e) { /* not remembered */ }
     renderDevices();
 }
 
@@ -445,8 +492,39 @@ function pickDevSort(key) {
     window.addEventListener('scroll', closeMenu, true);
 })();
 
+// A widget with nothing to show starts folded. Only while the viewer has not used its Collapse / Expand button: that
+// saved choice (fold.js) always wins, and nothing is saved here.
+function autoFold(id, empty) {
+    var saved;
+    try { saved = (JSON.parse(localStorage.getItem('confetti-topo-folded')) || {})['dashboard:' + id]; } catch (e) { saved = undefined; }
+    var sec = document.querySelector('.section[data-box="' + id + '"]');
+    if (sec && sec._fold && typeof saved !== 'boolean' && sec.classList.contains('collapsed') !== empty) { sec._fold(empty); }
+}
+
+document.getElementById('kpi-row').addEventListener('click', function (ev) {
+    var tile = ev.target.closest('a.kpi');
+    var href = tile ? tile.getAttribute('href') : '';
+    if (href.charAt(0) !== '#') { return; }   // a link to another page works as a link
+    ev.preventDefault();
+    var id = href.slice(1);
+    if (id === 'devices') { problemsView = true; renderDevices(); }
+    fold.open(id);
+    var sec = document.querySelector('.section[data-box="' + id + '"]');
+    if (sec) { sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+});
+
+// Every refresh request: an HTTP error and no answer within 10 s count as failures, so old data is never shown as new.
+function getJson(url) {
+    var opts = window.AbortSignal && AbortSignal.timeout ? { signal: AbortSignal.timeout(10000) } : {};
+    return fetch(url, opts).then(function (r) {
+        if (!r.ok) { throw new Error(url + ' answered ' + r.status); }
+        return r.json();
+    });
+}
+
+// Returns two promises: the device list and the sessions.
 function loadKpis() {
-    fetch('/api/devices').then(function (r) { return r.json(); }).then(function (list) {
+    return [getJson('/api/devices').then(function (list) {
         renderDevices(list);
         var failing = list.filter(function (d) { return d.fail_count > 0; });
         var silent = list.filter(function (d) { return d.reachable === 0; });
@@ -456,9 +534,8 @@ function loadKpis() {
             failing.slice(0, 3).map(function (d) { return d.hostname; }).join(', '));
         setKpi('ping', silent.length, silent.length ? 'bad' : 'good',
             silent.slice(0, 3).map(function (d) { return d.hostname; }).join(', '));
-    });
-    Promise.all([fetch('/api/adjacencies').then(function (r) { return r.json(); }),
-                 fetch('/api/vpn').then(function (r) { return r.json(); })]).then(function (res) {
+    }),
+    Promise.all([getJson('/api/adjacencies'), getJson('/api/vpn')]).then(function (res) {
         var list = res[0], tunnels = res[1].map(function (t) {
             return { proto: 'ipsec', device_id: t.device_id, hostname: t.hostname, peer_ip: t.peer_ip, peer_device_id: t.peer_device_id,
                      tunnel: t.name, state: t.state || t.status, status: t.status, flapping: false };
@@ -469,7 +546,7 @@ function loadKpis() {
         setKpi('adj', down.length, down.length ? 'bad' : 'good', 'of ' + (list.length + tunnels.length) + (flapping.length ? ', ' + flapping.length + ' flapping' : ''));
         // Sessions that are down first, then the ones that are up but flapping.
         renderSessions(down.concat(flapping.filter(function (a) { return down.indexOf(a) < 0; })), list.length + tunnels.length);
-    });
+    })];
 }
 
 // BGP/OSPF sessions that are not Established / FULL, and IPsec tunnels that are down.
@@ -489,6 +566,7 @@ function renderSessions(down, total) {
     document.getElementById('ses-rows').innerHTML = rows;
     document.getElementById('ses-count').textContent = down.length ? '(' + down.length + ' of ' + total + ')' : '';
     document.getElementById('ses-empty').style.display = down.length ? 'none' : 'block';
+    autoFold('sessions', !down.length);
 }
 
 // The candidate is stored as JSON pairs, [["serial","X"],["mgmt_ip","Y"]]: show "serial X, mgmt_ip Y". Anything else stays as it is.
@@ -504,7 +582,7 @@ function candidateText(raw) {
 
 // Merge conflicts waiting for the operator (merge and dismiss stay on the Conflicts page).
 function loadConflicts() {
-    fetch('/api/conflicts').then(function (r) { return r.json(); }).then(function (list) {
+    return getJson('/api/conflicts').then(function (list) {
         var rows = '';
         list.forEach(function (c) {
             rows += '<tr><td>' + esc(timeAgo(c.seen_at)) + '</td><td>' + esc(c.source) + '</td><td class="wrap" title="' + esc(c.candidate) + '">' +
@@ -513,82 +591,199 @@ function loadConflicts() {
         document.getElementById('con-rows').innerHTML = rows;
         document.getElementById('con-count').textContent = list.length ? '(' + list.length + ')' : '';
         document.getElementById('con-empty').style.display = list.length ? 'none' : 'block';
+        autoFold('conflicts', !list.length);
     });
 }
 
 // LLDP neighbors advertising a management IP no device owns; "add" makes an inventory-only device (polling off).
 var unkByIp = {};
 function loadUnknown() {
-    fetch('/api/lldp/unknown').then(function (r) { return r.json(); }).then(function (list) {
+    return getJson('/api/lldp/unknown').then(function (list) {
         var rows = '';
         unkByIp = {};
         list.forEach(function (n) {
             unkByIp[n.ip] = n;
-            rows += '<tr data-ctx="unknown" data-ip="' + ctxMenu.attr(n.ip) + '"><td>' + esc(n.ip) + '</td><td>' + esc(n.sysname) + '</td><td>' + esc(n.seen_on) +
-                '</td><td><button class="btn-small" data-ip="' + ctxMenu.attr(n.ip) + '" onclick="adoptNeighbor(this.getAttribute(\'data-ip\'))">add</button></td></tr>';
+            var maybe = (n.same_name || []).map(function (d) { return '<a href="/devices/' + d.id + '">' + esc(d.hostname) + '</a>'; }).join(', ');
+            rows += '<tr data-ctx="unknown" data-ip="' + ctxMenu.attr(n.ip) + '"><td><button class="btn-small" data-ip="' + ctxMenu.attr(n.ip) +
+                '" onclick="adoptNeighbor(this.getAttribute(\'data-ip\'))">add</button></td><td>' + esc(n.ip) + '</td><td>' + esc(n.sysname) +
+                (maybe ? ' <span class="pill running" title="A known device has the same name. This may be another address of it.">possibly ' + maybe + '</span>' : '') +
+                '</td><td>' + esc(n.seen_on) + '</td></tr>';
         });
         document.getElementById('unk-rows').innerHTML = rows;
         showCap('unk');
         document.getElementById('unk-count').textContent = list.length ? '(' + list.length + ')' : '';
         document.getElementById('unk-empty').style.display = list.length ? 'none' : 'block';
+        autoFold('lldp-unknown', !list.length);
     });
+}
+
+// An action sends one request at a time per row: a second click while it runs does nothing.
+var busy = {};
+// POST and read the JSON answer: {ok, data}. A lost connection or an answer that is not JSON rejects.
+function post(url, body) {
+    var opts = { method: 'POST' };
+    if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+    return fetch(url, opts).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); });
 }
 
 function adoptNeighbor(ip) {
     var n = unkByIp[ip];
-    if (!n) { return; }
-    fetch('/api/lldp/adopt', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ip: n.ip, hostname: n.sysname || '' })
-    }).then(function () { ctxMenu.toast('Added ' + (n.sysname || n.ip) + ' (polling off)'); pollAll(); });
+    if (!n || busy['add ' + ip]) { return; }
+    var name = n.sysname || n.ip;
+    var same = (n.same_name || []).map(function (d) { return d.hostname; }).join(', ');
+    if (same && !confirm('A known device has the same name: ' + same + '.\n' + n.ip + ' may be another address of it.\n\n' +
+        'Add it anyway? This creates a second, separate device.')) { return; }
+    busy['add ' + ip] = true;
+    post('/api/lldp/adopt', { ip: n.ip, hostname: n.sysname || '' }).then(function (res) {
+        ctxMenu.toast(res.ok ? 'Added ' + name + ' (polling off)' : name + ' was not added: ' + (res.data.error || 'the server refused'));
+    }, function () {
+        ctxMenu.toast(name + ': no usable answer from the server. Check the Devices page before trying again.');
+    }).then(function () { delete busy['add ' + ip]; pollAll(); });
 }
 
-// The last topology snapshots: written only when the map's shape changed. Each row opens that snapshot on the map.
-function loadSnapshots() {
-    fetch('/api/topology/snapshots?limit=10').then(function (r) { return r.json(); }).then(function (list) {
-        var rows = '';
-        function diff(now, before) {
-            if (before === undefined) { return String(now); }
-            var d = now - before;
-            return now + (d ? ' (' + (d > 0 ? '+' : '') + d + ')' : '');
+function pollNow(d) {
+    if (busy['poll ' + d.id]) { ctxMenu.toast(d.hostname + ' is already being polled'); return; }
+    busy['poll ' + d.id] = true;
+    ctxMenu.toast('Polling ' + d.hostname + '...');
+    post('/api/devices/' + d.id + '/poll').then(function (res) {
+        if (!res.ok) { ctxMenu.toast(d.hostname + ': ' + (res.data.error || 'poll failed')); return; }
+        var results = res.data.results || {};
+        var failed = Object.keys(results).filter(function (t) { return !results[t].ok && !results[t].unsupported; });
+        var why = failed.length ? results[failed[0]].error || '' : '';
+        ctxMenu.toast(d.hostname + ': ' + (failed.length ? 'poll failed (' + failed.join(', ') + ')' + (why ? ': ' + why : '') : 'poll ok'));
+    }, function () {
+        ctxMenu.toast(d.hostname + ': no usable answer from the server');
+    }).then(function () { delete busy['poll ' + d.id]; pollAll(); });
+}
+
+// The last topology snapshots: written only when the map's shape changed. The time opens that snapshot on the map, "compare"
+// shows it against the one before. What changed is worked out here with the map's own Compare logic (static/compare.js).
+var SNAP_ROWS = 10;
+var snapCache = {};   // id -> promise of the stored map; a snapshot never changes
+
+function snapshot(id) {
+    if (!snapCache[id]) {
+        snapCache[id] = getJson('/api/topology/snapshots/' + id);
+        snapCache[id].catch(function () { delete snapCache[id]; });
+    }
+    return snapCache[id];
+}
+
+// "2 links gone, 1 link added (lab-a – lab-b gone)". A node counts as changed only for its ping state: its links are counted as links.
+function changeSummary(older, newer) {
+    var cmp = buildCompare(older, newer, function (map) { return map; });
+    var names = {};
+    cmp.nodes.forEach(function (n) { names[n.id] = n.label || n.id; });
+    var parts = [], example = '';
+    function count(list, what, status, word) {
+        var hit = list.filter(function (x) { return x.cmp === status; });
+        if (!hit.length) { return; }
+        parts.push(hit.length + ' ' + what + (hit.length > 1 ? 's' : '') + ' ' + word);
+        if (!example) {
+            var x = hit[0];
+            // A changed link says how ("went down", "was: <old label>"); anything else just what happened.
+            example = (what === 'link' ? x.layer + ' ' + (names[x.from] || x.from) + ' – ' + (names[x.to] || x.to) : names[x.id]) +
+                ' ' + (status === 'changed' && x.cmpWhy ? x.cmpWhy : word);
         }
-        list.forEach(function (s, i) {
-            var older = list[i + 1];
-            rows += '<tr><td><a href="/topology?snapshot=' + s.id + '">' + esc(new Date(s.taken_at).toLocaleString()) + '</a></td><td>' +
-                diff(s.nodes, older && older.nodes) + '</td><td>' + diff(s.edges, older && older.edges) + '</td></tr>';
+    }
+    ['added', 'gone'].forEach(function (st) { count(cmp.nodes, 'node', st, st); });
+    ['added', 'gone', 'changed'].forEach(function (st) { count(cmp.edges, 'link', st, st); });
+    var pinged = cmp.nodes.filter(function (n) { return n.cmp === 'changed' && /answer/.test(n.cmpWhy); });
+    if (pinged.length) {
+        parts.push(pinged.length + ' ping change' + (pinged.length > 1 ? 's' : ''));
+        if (!example) { example = names[pinged[0].id] + ' ' + pinged[0].cmpWhy.split('\n')[0]; }
+    }
+    return parts.length ? parts.join(', ') + ' (' + example + ')' : 'no change in nodes or links';
+}
+
+function loadSnapshots() {
+    // One more than is shown: the oldest row needs the map before it.
+    return getJson('/api/topology/snapshots?limit=' + (SNAP_ROWS + 1)).then(function (list) {
+        return Promise.all(list.map(function (s) { return snapshot(s.id); })).then(function (maps) {
+            var rows = '';
+            function diff(now, before) {
+                if (before === undefined) { return String(now); }
+                var d = now - before;
+                return now + (d ? ' (' + (d > 0 ? '+' : '') + d + ')' : '');
+            }
+            list.slice(0, SNAP_ROWS).forEach(function (s, i) {
+                var older = list[i + 1];
+                var what = older ? esc(changeSummary(maps[i + 1], maps[i])) +
+                    ' <a href="/topology?compare=' + older.id + ',' + s.id + '">compare</a>' : 'oldest stored map';
+                rows += '<tr><td><a href="/topology?snapshot=' + s.id + '">' + esc(new Date(s.taken_at).toLocaleString()) + '</a></td>' +
+                    '<td class="wrap-any">' + what + '</td><td>' + diff(s.nodes, older && older.nodes) + '</td><td>' +
+                    diff(s.edges, older && older.edges) + '</td></tr>';
+            });
+            document.getElementById('snap-rows').innerHTML = rows;
+            document.getElementById('snap-empty').style.display = list.length ? 'none' : 'block';
+            autoFold('map-changes', !list.length);
         });
-        document.getElementById('snap-rows').innerHTML = rows;
-        document.getElementById('snap-empty').style.display = list.length ? 'none' : 'block';
     });
 }
 
-function poll() {
-    fetch('/api/time').then(function (r) { return r.json(); }).then(renderTime).catch(function () {
-        document.getElementById('time-body').innerHTML = kv('error', 'request failed', 'bad');
+function loadTime() {
+    return getJson('/api/time').then(renderTime);
+}
+
+// "Group repeats" (on unless switched off): every change of one item (device + type + item: a peer, a port) is one row, at the
+// place of its newest change. A neighbor swapping on one port is one item. Route changes differ in their item, so they group per device.
+var GROUP_KEY = 'confetti-topo-dashboard-group-events';
+var EVENT_ROWS = 15, eventList = [];
+var SEV_RANK = { info: 0, warning: 1, critical: 2 };
+function groupsOn() {
+    try { return localStorage.getItem(GROUP_KEY) !== '0'; } catch (e) { return true; }
+}
+function toggleGroups() {
+    try { localStorage.setItem(GROUP_KEY, groupsOn() ? '0' : '1'); } catch (e) { /* not remembered */ }
+    renderEvents();
+}
+
+function groupEvents(list) {   // newest first in, newest first out
+    var byKey = {}, out = [];
+    list.forEach(function (e) {
+        var key = !groupsOn() || e.device_id === null ? 'id ' + e.id : [e.device_id, e.type, e.type === 'Routes' ? '' : e.item].join('|');
+        if (!byKey[key]) { out.push(byKey[key] = { newest: e, oldest: e, count: 0, severity: e.severity }); }
+        var g = byKey[key];
+        g.oldest = e;
+        g.count++;
+        if ((SEV_RANK[e.severity] || 0) > (SEV_RANK[g.severity] || 0)) { g.severity = e.severity; }
     });
+    return out;
+}
+
+function renderEvents() {
+    var on = groupsOn(), btn = document.getElementById('ev-group-btn');
+    btn.textContent = on ? 'Show every change' : 'Group repeats';
+    btn.title = on ? 'One row for each change' : 'One row for all changes of the same item';
+    var rows = '';
+    evById = {};
+    groupEvents(eventList).slice(0, EVENT_ROWS).forEach(function (g) {
+        var e = g.newest;
+        var cls = g.severity === 'info' ? 'ok' : (g.severity === 'warning' ? 'running' : 'bad');
+        var subj = e.device_id ? '<a href="/devices/' + e.device_id + '">' + esc(e.subject) + '</a>' : esc(e.subject);
+        var many = g.count < 2 ? '' : ' <span class="pill idle grp-n" title="' + ctxMenu.attr(g.count + ' changes of this item, the first ' +
+            new Date(g.oldest.at).toLocaleString() + '. Counted in the latest ' + eventList.length + ' changes of the last 7 days.') +
+            '">&times;' + g.count + ' since ' + esc(new Date(g.oldest.at).toLocaleString()) + '</span>';
+        evById[e.id] = e;
+        rows += '<tr data-ctx="event" data-id="' + ctxMenu.attr(e.id) + '"><td>' + new Date(e.at).toLocaleString() + '</td>' +
+            '<td><span class="pill ' + cls + '">' + esc(g.severity) + '</span></td>' +
+            '<td class="wrap-any">' + subj + many + '</td><td class="wrap-any">' + esc(e.detail) + '</td></tr>';
+    });
+    document.getElementById('event-rows').innerHTML = rows;
+    document.getElementById('event-empty').style.display = eventList.length ? 'none' : 'block';
 }
 
 function loadEvents() {
-    fetch('/api/events?limit=15').then(function (r) { return r.json(); }).then(function (list) {
-        var rows = '';
-        evById = {};
-        for (var i = 0; i < list.length; i++) {
-            var e = list[i];
-            var cls = e.severity === 'info' ? 'ok' : (e.severity === 'warning' ? 'running' : 'bad');
-            var subj = e.device_id ? '<a href="/devices/' + e.device_id + '">' + esc(e.subject) + '</a>' : esc(e.subject);
-            evById[e.id] = e;
-            rows += '<tr data-ctx="event" data-id="' + ctxMenu.attr(e.id) + '"><td>' + new Date(e.at).toLocaleString() + '</td>' +
-                '<td><span class="pill ' + cls + '">' + esc(e.severity) + '</span></td>' +
-                '<td>' + subj + '</td><td>' + esc(e.detail) + '</td></tr>';
-        }
-        document.getElementById('event-rows').innerHTML = rows;
-        document.getElementById('event-empty').style.display = list.length ? 'none' : 'block';
+    return getJson('/api/events?limit=200').then(function (list) {
+        // Newest first by time, as on Recent changes (the API orders by id, which is the same on real data).
+        eventList = list.sort(function (a, b) { return new Date(b.at) - new Date(a.at) || b.id - a.id; });
+        renderEvents();
     });
 }
 
 // Events per hour for the last 24 hours, newest bar on the right. Bar height is relative to the busiest hour.
 function loadActivity() {
-    fetch('/api/events?hours=24&limit=1000').then(function (r) { return r.json(); }).then(function (list) {
+    return getJson('/api/events?hours=24&limit=1000').then(function (list) {
         var now = Date.now(), buckets = [];
         for (var i = 0; i < 24; i++) { buckets.push({ info: 0, warning: 0, critical: 0 }); }
         list.forEach(function (e) {
@@ -601,25 +796,60 @@ function loadActivity() {
         buckets.forEach(function (b, i) {
             var total = b.info + b.warning + b.critical;
             var label = (23 - i) + ' h ago: ' + total + (total === 1 ? ' event' : ' events');
-            html += '<div class="act-bar" title="' + label + '">';
+            // The hour this bar counts: after `from`, up to and with `to`.
+            var to = now - (23 - i) * 3600000;
+            html += total ? '<a class="act-bar" href="/changes?from=' + (to - 3600000) + '&amp;to=' + to + '" title="' + label +
+                ' (open in Recent changes)" aria-label="' + label + '">' : '<div class="act-bar" title="' + label + '">';
             ['info', 'warning', 'critical'].forEach(function (sev) {
                 if (b[sev]) { html += '<i class="s-' + sev + '" style="height:' + (b[sev] / top * 100) + '%"></i>'; }
             });
-            html += '</div>';
+            html += total ? '</a>' : '</div>';
         });
         document.getElementById('act-bars').innerHTML = html;
         document.getElementById('act-count').textContent = '(' + list.length + ' events)';
     });
 }
 
+// What failed in the last refresh round, and whether the server answers /api/health (theme.js asks that one).
+var lastFullUpdate = null, failedParts = [], healthDown = false, refreshRound = 0;
+function showStale() {
+    var parts = failedParts.slice();
+    if (healthDown) { parts.push({ name: 'server health', boxes: ['system', 'services'] }); }
+    var bar = document.getElementById('stale-bar');
+    var text = parts.length ? 'Data may be out of date. ' +
+        (lastFullUpdate ? 'Last full update ' + lastFullUpdate.toLocaleTimeString() : 'No full update yet') +
+        '. Failed: ' + parts.map(function (p) { return p.name; }).join(', ') + '.' : '';
+    bar.hidden = !parts.length;
+    if (bar.textContent !== text) { bar.textContent = text; }
+    var marked = {};
+    parts.forEach(function (p) { p.boxes.forEach(function (b) { marked[b] = true; }); });
+    document.querySelectorAll('.section[data-box]').forEach(function (el) {
+        var on = !!marked[el.getAttribute('data-box')];
+        if (el.classList.contains('stale') !== on) { el.classList.toggle('stale', on); }
+    });
+}
+
 function pollAll() {
-    poll();
-    loadKpis();
-    loadEvents();
-    loadActivity();
-    loadConflicts();
-    loadUnknown();
-    loadSnapshots();
+    var kpis = loadKpis();
+    var jobs = [
+        { name: 'server time', boxes: ['system'], run: loadTime() },
+        { name: 'devices', boxes: ['devices'], run: kpis[0] },
+        { name: 'sessions', boxes: ['sessions'], run: kpis[1] },
+        { name: 'events', boxes: ['events'], run: loadEvents() },
+        { name: 'activity', boxes: ['activity'], run: loadActivity() },
+        { name: 'conflicts', boxes: ['conflicts'], run: loadConflicts() },
+        { name: 'unknown neighbors', boxes: ['lldp-unknown'], run: loadUnknown() },
+        { name: 'map changes', boxes: ['map-changes'], run: loadSnapshots() }
+    ];
+    var round = ++refreshRound;
+    Promise.all(jobs.map(function (j) {
+        return j.run.then(function () { return null; }, function () { return j; });
+    })).then(function (res) {
+        if (round !== refreshRound) { return; }   // a newer round started: it has the say
+        failedParts = res.filter(Boolean);
+        if (!failedParts.length && !healthDown) { lastFullUpdate = new Date(); }
+        showStale();
+    });
 }
 
 // Right-click menus (static/ctxmenu.js). Rows are looked up by id when the menu opens: the tables are rebuilt every 15 s.
@@ -635,10 +865,7 @@ ctxMenu.register('device', function (tr) {
         { label: 'Routing table', action: function () { go('/devices/' + d.id + '#routes'); }, disabled: isUnpolled(d) },
         { label: 'Copy name', action: function () { ctxMenu.copy(d.hostname || ''); } },
         { label: 'Copy IP', action: function () { ctxMenu.copy(d.mgmt_ip || ''); }, disabled: !d.mgmt_ip },
-        { label: 'Poll now', disabled: !pollable, action: function () {
-            ctxMenu.toast('Polling ' + d.hostname + '...');
-            fetch('/api/devices/' + d.id + '/poll', { method: 'POST' }).then(function () { pollAll(); });
-        } },
+        { label: 'Poll now', disabled: !pollable, action: function () { pollNow(d); } },
     ] };
 });
 

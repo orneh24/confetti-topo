@@ -3511,6 +3511,76 @@ console.log(JSON.stringify(bad));
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
+@check("R66", "an unknown LLDP neighbor with a known device's name is only flagged: nothing is stored or matched, and the Dashboard asks before adding it")
+def _():
+    p = []
+    m, conn = fresh_db()
+    from app import lldp_crawl as crawl
+    ssh = m["ssh"]
+    did = add_device(conn, "192.0.2.1", "r1")
+    other = add_device(conn, "192.0.2.2", "SW-9.example.net")
+
+    def nb(ip, name, port):
+        return dict(local_if=port, remote_chassis=port, remote_sysname=name, remote_port="Gi0/1", remote_mgmt_ip=ip)
+    ssh.apply_result(conn, did, "lldp", [nb("192.0.2.50", "sw-9.lab.local", "Gi1"), nb("192.0.2.51", "new-box", "Gi2"),
+                                          nb("192.0.2.52", "", "Gi3"), nb("192.0.2.53", "192.0.2.99", "Gi4")])
+    add_device(conn, "192.0.2.3", "192.0.2.3")
+    conn.commit()
+    before = conn.total_changes
+    got = {u["ip"]: u.get("same_name") for u in crawl.unknown_neighbors(conn)}
+    need(conn.total_changes == before, "reading the unknown neighbors wrote to the database", p)
+    need(got.get("192.0.2.50") == [{"id": other, "hostname": "SW-9.example.net"}],
+         "a known device with the same short name is not reported: %r" % got.get("192.0.2.50"), p)
+    for ip, why in (("192.0.2.51", "a new name"), ("192.0.2.52", "an empty name"), ("192.0.2.53", "an IP address as a name")):
+        need(got.get(ip) == [], "%s must flag no device: %r" % (why, got.get(ip)), p)
+    row = conn.execute("SELECT remote_device_id FROM lldp_neighbors WHERE remote_mgmt_ip = '192.0.2.50'").fetchone()
+    need(row["remote_device_id"] is None, "a name match was stored as the neighbor's device", p)
+    need(conn.execute("SELECT COUNT(*) FROM device_aliases WHERE value = '192.0.2.50'").fetchone()[0] == 0,
+         "a name match was stored as an alias", p)
+    conn.close()
+    page = read("topo/templates/dashboard.html")
+    body = page[page.find("function adoptNeighbor("):]
+    ask, send = body.find("confirm("), body.find("/api/lldp/adopt")
+    need("same_name" in body[:ask] and 0 <= ask < send, "the Dashboard must ask before it adds a neighbor with a known name", p)
+    return p
+
+
+@check("R67", "dashgrid.js: columns are counted without the widgets' own sizes, a window resize sorts an Auto sort layout again, a size the viewer set is never sorted away")
+def _():
+    # Constraint 49. A span saved on a wide window adds grid columns of its own on a narrow one; counting them left the
+    # dashboard broken after a window resize.
+    p = []
+    js = read("topo/static/dashgrid.js")
+
+    def func(name):
+        a = js.find("function %s(" % name)
+        b = js.find("\n    }\n", a)
+        return js[a:b] if a >= 0 else ""
+
+    cols = func("columns")
+    off, count = cols.find("style.gridColumn = ''"), cols.find("gridTemplateColumns")
+    need(0 <= off < count, "columns() must take the widgets' own sizes off before it counts the grid's columns", p)
+    need("autoSort()" in func("refit") and "state.auto" in func("refit"), "refit() must sort an Auto sort layout again", p)
+    need("setTimeout(refit" in js, "a window resize must call refit()", p)
+    need("state.auto = false" in func("takeOver"), "moving or resizing must end Auto sort's hold on the layout", p)
+    need(js.count("takeOver();") >= 3, "move, resize and double-click must all call takeOver()", p)
+    need("changed && state.auto" in js, "folding a widget may sort again only while the layout is Auto sort's own", p)
+    need("state.base" in func("autoSort"), "Auto sort must start from the order before the first sort", p)
+    return p
+
+
+@check("R67-sync", "dashgrid.js is byte-identical in confetti-traffic and confetti-topo")
+def _():
+    repo = os.path.join(ROOT, "..", "confetti-traffic")
+    if not os.path.isdir(repo):
+        raise Skip("%s is not next to this repo, cannot compare" % repo)
+    theirs = os.path.join(repo, "hub", "static", "dashgrid.js")
+    mine = os.path.join(ROOT, "topo", "static", "dashgrid.js")
+    if not os.path.exists(theirs):
+        return ["%s does not exist" % theirs]
+    return [] if _lf_bytes(mine) == _lf_bytes(theirs) else ["%s differs from %s" % (mine, theirs)]
+
+
 # ============================================================ live tier (a real server)
 
 

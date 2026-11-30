@@ -236,6 +236,9 @@ against them.
 ## 9. The browser side (vis-network)
 
 - Vendor the library (no CDN) and keep vanilla JS with no build step.
+- The vendored copy is vis-network 10.1.5. To update it, run `npm pack vis-network@<version>` in an empty folder and copy
+  `package/standalone/umd/vis-network.min.js` (the standalone build, with vis-data and the global `vis`) and
+  `package/dist/dist/vis-network.min.css` into `topo/static/vendor/vis-network/`. Then test every map layout in a browser.
 - vis.js draws on a canvas, so it needs literal colour strings, not CSS variables. Read the
   current theme's colours into JS each time the graph is built, and rebuild on a theme change.
 - Fetch `/api/topology` every ~20 s. **Update the data sets in place** (`DataSet.update` plus
