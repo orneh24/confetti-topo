@@ -45,6 +45,10 @@ Ideas only. Nothing here is built until the user picks it.
 - **SNMP LLDP-MIB** for devices without SSH.
 
 ## Operations
+- **Stream changes to stdout and logtail:** a method to send changes out as they happen. To decide first: what counts as a
+  change (the `events` rows, or more), what "logtail" means here (the Logtail log service, or a log that another tool tails),
+  and the line format. Send an event only after its transaction commits (`events.emit()` does not commit, constraint 11), a
+  slow or failing receiver must not delay the poller, and no secrets may be in the output.
 - **Link load on the map:** colour or thicken an LLDP link by its port's traffic rate (the rates are stored since 2026-11-22, `interfaces.in_bps`).
 - **Traffic on PAN-OS and SNMP:** byte counters from `<show><counter><interface>` and IF-MIB `ifHCInOctets`; IOS only today.
 - **Authentication, follow-up:** `TOPO_AUTH_TOKEN` gives one shared token (no users, no TLS). Per-user accounts and HTTPS would be next.
