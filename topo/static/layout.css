@@ -667,6 +667,16 @@ button.primary:hover { color: var(--bg); filter: brightness(1.15); }
     --cyan:      var(--crt-accent);
     color-scheme: dark;
 }
+/* DOS Blue only: the CRT set draws OSPF like LLDP and eBGP like a default route, in white or one cyan. The map needs one
+   colour per kind of link. Neon Green keeps its one hue. */
+:root[data-layout="msdos"]:not([data-variant="green"]) {
+    --cyan:   #55ffff;   /* LLDP */
+    --blue:   #88aaff;   /* OSPF */
+    --green:  #55ff55;   /* default route, up */
+    --purple: #cc99ff;   /* eBGP */
+    --pink:   #ff88ee;   /* IPsec */
+    --red:    #ff6060;   /* down */
+}
 :root[data-layout="msdos"] body {
     font-family: "VT323", "Fixedsys Excelsior", "Consolas", "Lucida Console", "Courier New", monospace;
     background: radial-gradient(ellipse at 50% 40%, var(--crt-bg-hi) 0%, var(--crt-bg) 60%, var(--crt-bg-lo) 100%) fixed;

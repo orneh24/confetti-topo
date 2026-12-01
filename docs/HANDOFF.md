@@ -1,5 +1,22 @@
 # confetti-topo — handoff
 
+## Map: the rest of the large-map findings (2026-12-01)
+
+Constraints 54-57, checks R72-R75, each proven red in a scratch copy.
+50-device scratch lab, Chrome, 1600x1000, Classic, all layers, Combine links on, zoom after Fit / links through nodes:
+
+| Layout | Before | After |
+|---|---|---|
+| By site | 39 % / 19 | 43 % / 0 |
+| Free (after Tidy AS areas) | 32 % / 40 | 50 % / 1 |
+| Hierarchical | 23 % / 34 | 56 % / 3 |
+
+Tested: all three layouts, Focus, History, Compare, PNG export (captured in the page), Lines Small / Large, device icons
+off, Modern, Retro 95, MS-DOS both colours, first visit with empty browser storage, the small mock lab.
+Not tested: touch and phone sizes (by rule), real devices (the change is browser only).
+Changed from the plan: AS titles on the bottom edge ran into device names, so the site box grows instead.
+Saved places move only on Tidy AS areas, Re-arrange or picking By site again.
+
 ## Map: Combine links (2026-12-01)
 
 Constraint 53, check R71. Same scratch lab, all layers on: By site 221 lines -> 114 bundled (up to 6 per pair -> 2);

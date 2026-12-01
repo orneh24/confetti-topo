@@ -1,6 +1,7 @@
 // Geometry of the topology map: the boxes of the AS areas, where a far-off shared unknown node may go, the lanes of
-// parallel links and the places of link labels. No page or network access, so dev/regress.py runs it with node (R62,
-// R63, R69). Only the topology page loads it.
+// parallel links, the places of link labels, the rows of a tree layout, the AS a node with none belongs under, how far
+// a link bends round a node, and whether hiding a layer cuts a device off. No page or network access, so
+// dev/regress.py runs it with node (R62, R63, R69, R71, R72, R74). Only the topology page loads it.
 
 function unionRect(a, b) {
     return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
@@ -165,6 +166,72 @@ function combineLinks(edges) {
     return { kept: kept, groups: groups };
 }
 
+// The places of a tree layout (Hierarchical, Focus, one site of By site). order: the ids in breadth-first order;
+// depth[id]: hops from the root; parent[id]: the node that reached it. A row follows the mean x of the nodes above that a
+// node links to (opt.near; else its parent), so a branch stays together. A wide row (more than opt.maxCols columns) is wrapped into sub-rows: neighbours go in turn into
+// sub-row 0, 1, ..., each sub-row shifted by a share of the column width. With opt.stagger a row of 4 or more nodes has
+// at least two sub-rows, so a link between two of them does not run through the nodes between them. Returns {id: {x, y}}.
+var TREE_STAGGER_FROM = 4;
+function treeRows(order, depth, parent, name, opt) {
+    var rows = [], pos = {}, y = 0;
+    order.forEach(function (id) { (rows[depth[id]] = rows[depth[id]] || []).push(id); });
+    rows.forEach(function (ids) {
+        function above(id) {
+            var xs = ((opt.near && opt.near[id]) || []).filter(function (o) { return pos[o]; }).map(function (o) { return pos[o].x; });
+            if (xs.length) { return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length; }
+            return parent[id] !== undefined && pos[parent[id]] ? pos[parent[id]].x : 0;
+        }
+        ids.sort(function (a, b) { return above(a) - above(b) || (name(a) < name(b) ? -1 : (name(a) > name(b) ? 1 : 0)); });
+        var subs = Math.max(1, Math.ceil(ids.length / opt.maxCols), opt.stagger && ids.length >= TREE_STAGGER_FROM ? 2 : 1);
+        var step = opt.gapX / subs;
+        ids.forEach(function (id, k) { pos[id] = { x: (k - (ids.length - 1) / 2) * step, y: y + (k % subs) * opt.subGap }; });
+        y += (subs - 1) * opt.subGap + opt.gapY;
+    });
+    return pos;
+}
+
+// Free ("Tidy AS areas"): which AS block a node with no AS belongs under. ids: those nodes; asOf: {id: AS}; siteOf(id).
+// It is the AS it links to most; a tie goes by the AS with most routers of its own site. A node that links only to other
+// such nodes follows them, and one with no link at all goes by its site. Returns {id: AS}; a node with nothing to go by
+// is left out.
+function homeGroups(ids, edges, asOf, siteOf) {
+    var near = {}, home = {}, siteCount = {};
+    edges.forEach(function (e) {
+        (near[e.from] = near[e.from] || []).push(e.to);
+        (near[e.to] = near[e.to] || []).push(e.from);
+    });
+    Object.keys(asOf).forEach(function (id) {
+        var s = siteOf(id);
+        if (!s) { return; }
+        siteCount[s] = siteCount[s] || {};
+        siteCount[s][asOf[id]] = (siteCount[s][asOf[id]] || 0) + 1;
+    });
+    function pick(links, site) {
+        var mine = siteCount[site] || {};
+        var all = Object.keys(links).concat(Object.keys(mine)).filter(function (a, i, list) { return list.indexOf(a) === i; });
+        all.sort(function (a, b) { return (links[b] || 0) - (links[a] || 0) || (mine[b] || 0) - (mine[a] || 0) || (a < b ? -1 : 1); });
+        return all[0];
+    }
+    // One hop at a time: first the nodes linked to an AS, then those linked to them.
+    var from = asOf, found = 1;
+    while (found) {
+        var next = {};
+        ids.forEach(function (id) {
+            if (home[id] !== undefined) { return; }
+            var links = {};
+            (near[id] || []).forEach(function (o) { if (from[o] !== undefined) { links[from[o]] = (links[from[o]] || 0) + 1; } });
+            if (Object.keys(links).length) { next[id] = pick(links, siteOf(id)); }
+        });
+        found = Object.keys(next).length;
+        Object.keys(next).forEach(function (id) { home[id] = next[id]; });
+        from = home;
+    }
+    ids.forEach(function (id) {
+        if (home[id] === undefined) { var best = pick({}, siteOf(id)); if (best !== undefined) { home[id] = best; } }
+    });
+    return home;
+}
+
 // vis puts the control point of a curvedCW / curvedCCW link at (r + 1) / 2 of its length, turned r * 90 degrees from the
 // straight line; the curve's middle is half as far from the line as that point. This solves r for a middle `offset` px
 // from the line, whatever the length. A short link cannot bow that far: r stops at LANE_MAX_R.
@@ -177,6 +244,59 @@ function laneSmooth(offset, length) {
         if ((r + 1) * Math.sin(r * Math.PI / 2) / 4 < want) { low = r; } else { high = r; }
     }
     return { type: offset > 0 ? 'curvedCW' : 'curvedCCW', roundness: Math.round(low * 1000) / 1000 };
+}
+
+// A link that would run through a node that is not one of its ends bends round it; no node moves. All the links of a pair
+// bend by the same amount, so their lanes stay side by side. links: [{id, from, to}]; pos: {node id: {x, y}}.
+// Returns {id: extra offset}, signed for the link's own direction. The smallest bend that passes clear is taken, else the
+// one that runs through the fewest nodes (straight when that is no worse).
+var BOW_STEPS = [0, 40, -40, 70, -70, 100, -100], BOW_CLEAR = 24;
+function bowOffsets(links, pos) {
+    var done = {}, out = {}, ids = Object.keys(pos);
+    links.forEach(function (e) {
+        var one = e.from < e.to ? e.from : e.to, other = one === e.from ? e.to : e.from, key = one + '|' + other;
+        if (done[key] === undefined) {
+            var a = pos[one], b = pos[other], best = 0, fewest = Infinity;
+            if (a && b) {
+                var length = Math.hypot(b.x - a.x, b.y - a.y), reach = BOW_STEPS[BOW_STEPS.length - 2] + BOW_CLEAR;
+                var close = ids.filter(function (id) {
+                    var p = pos[id];
+                    return id !== one && id !== other && p.x > Math.min(a.x, b.x) - reach && p.x < Math.max(a.x, b.x) + reach &&
+                        p.y > Math.min(a.y, b.y) - reach && p.y < Math.max(a.y, b.y) + reach;
+                });
+                var samples = Math.max(12, Math.min(60, Math.round(length / 20)));
+                for (var i = 0; i < BOW_STEPS.length && fewest > 0; i++) {
+                    var smooth = laneSmooth(BOW_STEPS[i], length), line = [];
+                    for (var k = 1; k < samples; k++) { line.push(curvePoint(a, b, smooth, k / samples)); }
+                    var hits = close.filter(function (id) {
+                        return line.some(function (q) { return Math.hypot(q.x - pos[id].x, q.y - pos[id].y) < BOW_CLEAR; });
+                    }).length;
+                    if (hits < fewest) { fewest = hits; best = BOW_STEPS[i]; }
+                }
+            }
+            done[key] = best;
+        }
+        out[e.id] = done[key] && e.from > e.to ? -done[key] : done[key];
+    });
+    return out;
+}
+
+// Does leaving out that layer cut a known device off? True when the devices fall into more separate parts with only the
+// `shown` layers than with `layer` as well. A path through an unknown node or a subnet dot counts: it is on the map.
+function cutOffWithout(edges, shown, layer) {
+    function parts(layers) {
+        var up = {};
+        function top(id) { if (up[id] === undefined) { up[id] = id; } while (up[id] !== id) { up[id] = up[up[id]]; id = up[id]; } return id; }
+        edges.forEach(function (e) {
+            if (shown.indexOf(e.layer) < 0 && e.layer !== layer) { return; }
+            var a = top(e.from), b = top(e.to);
+            if (layers.indexOf(e.layer) >= 0 && a !== b) { up[a] = b; }
+        });
+        var found = {};
+        Object.keys(up).forEach(function (id) { if (id.indexOf('dev:') === 0) { found[top(id)] = true; } });
+        return Object.keys(found).length;
+    }
+    return parts(shown) > parts(shown.concat(layer));
 }
 
 // The point at t (0..1) of the link from a to b drawn with that smooth (false = straight).
@@ -219,5 +339,7 @@ function placeLabels(items, obstacles) {
 if (typeof module !== 'undefined') {
     module.exports = { unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
-                       curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks };
+                       curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
+                       treeRows: treeRows, homeGroups: homeGroups,
+                       bowOffsets: bowOffsets, cutOffWithout: cutOffWithout };
 }

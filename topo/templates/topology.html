@@ -34,6 +34,8 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
 /* Click a node: this card shows what is known about it, with a checkbox to hide it. */
 /* Top-left: the node or link card with the FILTERED marker on its right. On a narrow map the marker wraps under the card. */
 /* Right side: every known device, one row each; click a row to select it on the map. */
+.link-bad { color: var(--red); font-weight: bold; }
+.link-flap { color: var(--yellow); font-weight: bold; }
 .dev-list { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 240px; z-index: 5; display: flex; flex-direction: column;
     font-size: 12px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; }
 .dev-list h3 { margin: 0; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
@@ -379,6 +381,7 @@ function oneVisNode(n, GROUP_COLOR) {
 // routes say the same "default via X"); BGP and OSPF links always show theirs. A group's "N links" label is a summary, so it stays.
 var hoveredEdge = null;
 var lldpLabels = {};   // edge id -> the full label of an LLDP link
+var restLabels = {};   // link id -> what it says while not pointed at (a bundle's count)
 
 // Labels dropdown (this browser only): default = the rule above, hover = every label only on hover or selection,
 // off = no label at all (the link card still has everything).
@@ -388,9 +391,13 @@ var labelMode = 'default';
 function edgeLabel(e) {
     var id = edgeKey(e);
     var text = e.label + (e.flapping && e.layer === 'bgp' ? ' FLAPPING' : '');
+    delete lldpLabels[id];   // set again below when this label shows only on hover or selection
     if (labelMode === 'off') { return ''; }
     var group = e.to.indexOf('group:') === 0;
     var hoverOnly = labelMode === 'hover' ? !group : ((e.layer === 'lldp' || e.layer === 'connected' || e.layer === 'default') && !group);
+    // With a device selected, its healthy links say nothing until pointed at: "established" eight times hides the one down.
+    var focus = focusId();
+    if (focus && !group && e.up !== false && !e.flapping && (e.from === focus || e.to === focus)) { hoverOnly = true; }
     if (!hoverOnly) { return text; }
     lldpLabels[id] = text;
     return (id === hoveredEdge || id === selectedLink) ? text : '';
@@ -399,7 +406,7 @@ function edgeLabel(e) {
 function updateLldpLabels() {
     if (!edgeSet || labelMode === 'off') { return; }
     edgeSet.update(Object.keys(lldpLabels).filter(function (id) { return edgeSet.get(id); }).map(function (id) {
-        return { id: id, mapLabel: (id === hoveredEdge || id === selectedLink) ? lldpLabels[id] : '' };
+        return { id: id, mapLabel: (id === hoveredEdge || id === selectedLink) ? lldpLabels[id] : (restLabels[id] || '') };
     }));
 }
 
@@ -427,6 +434,11 @@ function setLineWidth(value) {
     load();
 }
 
+// The dashes of a link that is down. DOS Blue has few colours that read well on blue, so there its dashes are longer too.
+function downDashes() {
+    var root = document.documentElement;
+    return root.getAttribute('data-layout') === 'msdos' && root.getAttribute('data-variant') !== 'green' ? [12, 6] : true;
+}
 function toVisEdges(edges) {
     var LAYER_COLOR = { lldp: themeColor('--cyan'), bgp: themeColor('--yellow'), ospf: themeColor('--blue'),
                         ipsec: themeColor('--pink'), default: themeColor('--green'), connected: themeColor('--orange') };
@@ -483,7 +495,7 @@ function toVisEdges(edges) {
             // between the router and the ghost. LLDP labels are hidden until hover, and a group's label is short.
             length: e.to.indexOf('group:') === 0 ? 170 : (e.to.indexOf('ghost:') === 0 ? (e.layer === 'lldp' ? 110 : 230) : undefined),
             arrows: { to: { enabled: e.layer === 'default' } },   // a default route points at its next hop
-            dashes: e.up === false ? true : (e.flapping ? [2, 5] : false),
+            dashes: e.up === false ? downDashes() : (e.flapping ? [2, 5] : false),
             width: width,
         };
         if (cmpOn()) { compareEdgeLook(item, e); }
@@ -496,23 +508,25 @@ function toVisEdges(edges) {
 var LANE_GAP = 18, LANE_GUESS = 220;   // map units; the guess is the length before vis has placed the nodes
 function laneFit(item, pos) {
     var a = pos[item.from], b = pos[item.to];
-    return laneSmooth(item.lane, a && b ? Math.hypot(b.x - a.x, b.y - a.y) : LANE_GUESS);
+    return laneSmooth(item.lane + (item.bow || 0), a && b ? Math.hypot(b.x - a.x, b.y - a.y) : LANE_GUESS);
 }
 function withLanes(items) {
     var lanes = laneOffsets(items, LANE_GAP + 4 * Math.max(0, lineScale() - 1));
     var pos = network ? network.getPositions() : {};
-    items.forEach(function (it) { it.lane = lanes[it.id]; it.smooth = laneFit(it, pos); });
+    var bows = bowOffsets(items, pos);   // round a node in the way
+    items.forEach(function (it) { it.lane = lanes[it.id]; it.bow = bows[it.id]; it.smooth = laneFit(it, pos); });
     return items;
 }
 var lanesAsked = false;
 function fitLanes() {
     lanesAsked = false;
     if (!network || !edgeSet) { return; }
-    var pos = network.getPositions(), changed = [];
-    edgeSet.get().forEach(function (e) {
+    var pos = network.getPositions(), changed = [], all = edgeSet.get(), bows = bowOffsets(all, pos);
+    all.forEach(function (e) {
+        e.bow = bows[e.id];
         var s = laneFit(e, pos), was = e.smooth;
         if (!!s !== !!was || (s && (s.type !== was.type || Math.abs(s.roundness - was.roundness) > 0.004))) {
-            changed.push({ id: e.id, smooth: s });
+            changed.push({ id: e.id, smooth: s, bow: e.bow });
         }
     });
     if (changed.length) { edgeSet.update(changed); }
@@ -533,17 +547,33 @@ function wrapText(ctx, text, max) {
     return lines;
 }
 
+// The AS box titles, as boxes.
+function asTitleRects() {
+    if (!asAreasOn()) { return []; }
+    return drawnAsAreas().map(function (part) {
+        var t = asTitle(part), left = part.box.left - AS_PAD + 6, top = part.box.top - AS_PAD - t.size / 2 - 3;
+        return { left: left, right: left + CHAR_W * t.size * t.text.length + 8, top: top, bottom: top + t.size + 6 };
+    });
+}
+// Where the title of the site box round the nodes in b goes: its text size, the extra height the box gets on top (head)
+// and the room the title takes (rect). Where an AS title would be in its way (an AS box's title sits on its top edge, and
+// an unknown neighbour's AS box can reach higher than the site's own nodes), the box grows so the site title is above it.
+function siteTitle(title, b, taken) {
+    var size = titleSize(title, 16, b.right - b.left + 2 * SITE_PAD - 20), head = size - 2;
+    var left = b.left - SITE_PAD + 8, right = left + CHAR_W * size * title.length + 8;
+    function rect() { var top = b.top - SITE_PAD - head + 6; return { left: left, right: right, top: top, bottom: top + size + 6 }; }
+    taken.slice().sort(function (p, q) { return q.top - p.top; }).forEach(function (r) {
+        var mine = rect();
+        if (!rectsMeet(mine, r, 2)) { return; }
+        var more = mine.bottom + 2 - r.top;
+        if (head + more <= SITE_HEAD_MAX) { head += more; }
+    });
+    return { size: size, head: head, rect: rect() };
+}
 // The titles of the AS and site boxes, as boxes a label keeps off.
 function titleRects(pos) {
-    var out = [];
-    function add(left, top, text, size) { out.push({ left: left, right: left + CHAR_W * size * text.length + 8, top: top, bottom: top + size + 6 }); }
-    if (cmpGrouped) { return out; }
-    if (asAreasOn()) {
-        drawnAsAreas().forEach(function (part) {
-            var t = asTitle(part);
-            add(part.box.left - AS_PAD + 6, part.box.top - AS_PAD - t.size / 2 - 3, t.text, t.size);
-        });
-    }
+    if (cmpGrouped) { return []; }
+    var asTitles = asTitleRects(), out = asTitles.slice();
     if (layoutMode === 'site' && !treeOn) {
         var boxes = {};
         Object.keys(nodeSite).forEach(function (id) {
@@ -551,8 +581,7 @@ function titleRects(pos) {
             boxes[nodeSite[id]] = boxes[nodeSite[id]] ? unionRect(boxes[nodeSite[id]], asRect(pos[id])) : asRect(pos[id]);
         });
         Object.keys(boxes).forEach(function (site) {
-            var title = site || 'No site', b = boxes[site];
-            add(b.left - SITE_PAD + 8, b.top - SITE_PAD + 6, title, titleSize(title, 16, b.right - b.left + 2 * SITE_PAD - 20));
+            out.push(siteTitle(site || 'No site', boxes[site], asTitles).rect);
         });
     }
     return out;
@@ -580,13 +609,16 @@ function layoutLabels(ctx) {
         var big = !bundle && bigLabel(e.id, e.from, e.to);
         var size = bundle ? wantedSize(12) : (big ? wantedSize(10) : 10);
         if (size * scale < LABEL_MIN_PX) { return; }   // too small to read: left out, as vis did
-        var alpha = e.color && e.color.opacity !== undefined ? e.color.opacity : 1;
+        var alpha = e.color && e.color.opacity !== undefined ? Math.min(1, e.color.opacity / (e.faint || 1)) : 1;
         items.push({ id: String(e.id), e: e, size: size, big: big, max: bundle || big ? 9 * size : 0,
                      alpha: alpha, colour: e.color && e.color.color });
         key += [e.id, e.mapLabel, size, big, alpha, e.color && e.color.color, e.smooth && e.smooth.roundness].join(' ') + ';';
     });
     var tags = nameTags(ctx, pos);
     tags.forEach(function (t) { key += [t.id, t.lines[0], t.size, t.rank].join(' ') + ';'; });
+    // A picked link's label must not end up above the map's top edge, where the toolbar is.
+    var viewTop = items.some(function (it) { return it.big; }) ? network.DOMtoCanvas({ x: 0, y: 2 }).y : -Infinity;
+    key += Math.round(viewTop) + ';';
     if (key === drawnLabels.key) { return drawnLabels.list; }
     // Picked links first, then the clearly shown ones: they get the best places.
     items.sort(function (a, b) { return (b.big - a.big) || (b.alpha - a.alpha) || (a.id < b.id ? -1 : 1); });
@@ -618,6 +650,7 @@ function layoutLabels(ctx) {
             it.leader = Math.hypot(c.x - near.x, c.y - near.y) > it.reach + 8 ? { from: near, to: c } : null;
             return;
         }
+        if (it.big && it.box.top < viewTop) { it.box = { left: it.box.left, right: it.box.right, top: viewTop, bottom: viewTop + it.h }; }
         // A label that had to leave its line gets a thin leader back to the nearest point of that line.
         var a = pos[it.e.from], b = pos[it.e.to], best = null;
         for (var i = 4; i <= 36; i++) {
@@ -703,6 +736,7 @@ function labelAt(p) {
 // A device's site ('' = none), or null for anything that is not a device (unknown nodes, groups, subnets).
 function siteOf(id) { return id.indexOf('dev:') === 0 && nodeSite[id] !== undefined ? nodeSite[id] : null; }
 
+var BUNDLE_FAINT = 0.35;   // how strong a bundle's band is drawn
 // One line for all the links between two sites, from the best linked device of one site to the best linked of the other.
 // Its id is "bundle|<site>|<site>"; a click opens it (openBundle).
 function bundleEdge(key, list) {
@@ -717,14 +751,21 @@ function bundleEdge(key, list) {
         return best;
     }
     var detail = Object.keys(layers).sort().map(function (l) { return layers[l] + ' ' + l; }).join(', ');
+    // The count is on the line; what is in it shows while the line is pointed at.
+    var id = 'bundle|' + key, short = list.length + ' links', long = short + ' (' + detail + ')';
+    if (labelMode === 'off') { delete lldpLabels[id]; delete restLabels[id]; }
+    else { lldpLabels[id] = long; restLabels[id] = short; }
     return {
-        id: 'bundle|' + key,
+        id: id,
         from: hub(sites[0]), to: hub(sites[1]),
-        label: '', mapLabel: labelMode === 'off' ? '' : list.length + ' links (' + detail + ')',   // drawn by drawLinkLabels
+        label: '', mapLabel: labelMode === 'off' ? '' : (id === hoveredEdge ? long : short),   // drawn by drawLinkLabels
         title: list.length + ' links between ' + (sites[0] || 'No site') + ' and ' + (sites[1] || 'No site') + ' (' + detail + '). Click to show them',
-        color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), opacity: edgeOpacity(hub(sites[0]), hub(sites[1])) },
-        width: (1 + Math.min(4, Math.log(list.length) / Math.LN2)) * lineScale(),
-        dashes: [8, 5], smooth: false, arrows: { to: { enabled: false } },
+        // A wide faint band: not a link of its own, and unlike a combined line or a link that is down (both thin).
+        color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), hover: themeColor('--text-dim'),
+                 opacity: BUNDLE_FAINT * edgeOpacity(hub(sites[0]), hub(sites[1])) },
+        faint: BUNDLE_FAINT,
+        width: (4 + 1.2 * Math.min(4, Math.log(list.length) / Math.LN2)) * lineScale(),
+        dashes: false, smooth: false, arrows: { to: { enabled: false } },
     };
 }
 
@@ -733,6 +774,9 @@ function bundleEdge(key, list) {
 // the protocols, shows while it is pointed at or picked; a click lists the links (showCombinedPanel).
 var COMBINE_KEY = 'confetti-topo-combine-links';
 var combinedMembers = {};   // combined line id -> the links in it
+function combinePicked() {
+    try { return localStorage.getItem(COMBINE_KEY) !== null; } catch (e) { return false; }
+}
 function combineOn() { return !cmpOn() && document.getElementById('combine-btn').className === 'active'; }
 function toggleCombine(btn) {
     setLayerButton(btn, btn.className !== 'active');
@@ -760,13 +804,17 @@ function combinedEdge(key, list) {
     if (labelMode !== 'off') { lldpLabels[id] = text; } else { delete lldpLabels[id]; }
     var width = 2.5 * lineScale();
     if (unknownLink(first.from, first.to)) { width = Math.max(0.5, width * 0.75); }
+    // Default routes that all point the same way keep their arrow; two that point at each other have none to show.
+    var routes = list.filter(function (e) { return e.layer === 'default'; });
+    var way = routes.length && routes.every(function (e) { return e.from === routes[0].from; }) ? routes[0] : null;
+    if (way) { first = way; }
     return {
         id: id, from: first.from, to: first.to, layer: 'combined',
         label: '', mapLabel: labelMode !== 'off' && (id === hoveredEdge || id === selectedLink) ? text : '',
         color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), hover: themeColor('--text'),
                  opacity: edgeOpacity(first.from, first.to) },
         length: first.to.indexOf('group:') === 0 ? 170 : (first.to.indexOf('ghost:') === 0 ? 230 : undefined),
-        width: width, dashes: false, smooth: false, arrows: { to: { enabled: false } },
+        width: width, dashes: false, smooth: false, arrows: { to: { enabled: !!way } },
     };
 }
 
@@ -940,6 +988,10 @@ function fitMap(ids) {
     var legend = document.querySelector('.legend-box');
     var devList = document.getElementById('dev-list');
     var legendW = legend && legend.open && legend.offsetWidth ? legend.offsetWidth + 24 : 0;   // 12px edge gap on each side
+    ['node-panel', 'link-panel'].forEach(function (name) {   // an open card takes the legend's place on the left
+        var card = document.getElementById(name);
+        if (card.style.display === 'block' && card.offsetWidth) { legendW = Math.max(legendW, card.offsetWidth + 24); }
+    });
     var listW = devList && devList.offsetWidth ? devList.offsetWidth + 24 : 0;
     var net = document.getElementById('net');
     var wrapW = net.offsetWidth || 1, wrapH = net.offsetHeight || 1;
@@ -1190,9 +1242,12 @@ function saveMaster() {
     } catch (e) { /* not remembered */ }
 }
 
-// Breadth-first from the master over the edges: row = hops away. Nodes with no path go in rows of 8 below the tree.
-// Returns {node id: {x, y}}, or null when the master is not among the nodes.
-function treePositions(data, masterId) {
+// Breadth-first from the master over the edges: row = hops away, wide rows wrapped (treeRows in mapgeo.js). Nodes with
+// no path go in rows of 8 below the tree. Returns {node id: {x, y}}, or null when the master is not among the nodes.
+var TREE_GAPX = 170, TREE_GAPY = 160, TREE_SUBGAP = 110;
+// The widest row before it wraps: more columns on a bigger map, so the whole tree keeps about the shape of the window.
+function treeCols(count) { return Math.max(6, Math.ceil(Math.sqrt(2.5 * count))); }
+function treePositions(data, masterId, options) {
     var byId = {};
     data.nodes.forEach(function (n) { byId[n.id] = n; });
     if (!byId[masterId]) { return null; }
@@ -1202,27 +1257,28 @@ function treePositions(data, masterId) {
         (adj[e.from] = adj[e.from] || []).push(e.to);
         (adj[e.to] = adj[e.to] || []).push(e.from);
     });
-    var depth = {};
+    var depth = {}, parent = {};
     depth[masterId] = 0;
     var order = [masterId];
     for (var i = 0; i < order.length; i++) {
         var next = (adj[order[i]] || []).filter(function (o) { return byId[o] && depth[o] === undefined; });
         next.sort(function (a, b) { return name(a) < name(b) ? -1 : (name(a) > name(b) ? 1 : 0); });
-        next.forEach(function (o) { if (depth[o] === undefined) { depth[o] = depth[order[i]] + 1; order.push(o); } });
+        next.forEach(function (o) {
+            if (depth[o] === undefined) { depth[o] = depth[order[i]] + 1; parent[o] = order[i]; order.push(o); }
+        });
     }
-    var GAPX = 170, GAPY = 160;
-    var rows = [];
-    order.forEach(function (id) { (rows[depth[id]] = rows[depth[id]] || []).push(id); });
-    var pos = {};
-    rows.forEach(function (ids, d) {
-        ids.forEach(function (id, k) { pos[id] = { x: (k - (ids.length - 1) / 2) * GAPX, y: d * GAPY }; });
-    });
+    // Rows are staggered on a big map only: on a small one it puts a node in the way of its neighbours' links.
+    var opt = Object.assign({ gapX: TREE_GAPX, gapY: TREE_GAPY, subGap: TREE_SUBGAP, maxCols: treeCols(data.nodes.length),
+                              stagger: data.nodes.length > BIG_MAP }, options || {});
+    opt.near = adj;
+    var pos = treeRows(order, depth, parent, name, opt);
+    var below = order.length ? Math.max.apply(null, order.map(function (id) { return pos[id].y; })) + TREE_GAPY : 0;
     var rest = data.nodes.map(function (n) { return n.id; }).filter(function (id) { return depth[id] === undefined; });
     rest.sort(function (a, b) { return name(a) < name(b) ? -1 : (name(a) > name(b) ? 1 : 0); });
-    var y0 = rows.length * GAPY + 60;
+    var y0 = below + 60;
     rest.forEach(function (id, k) {
         var inRow = Math.min(8, rest.length - Math.floor(k / 8) * 8);
-        pos[id] = { x: ((k % 8) - (inRow - 1) / 2) * GAPX, y: y0 + Math.floor(k / 8) * GAPY };
+        pos[id] = { x: ((k % 8) - (inRow - 1) / 2) * TREE_GAPX, y: y0 + Math.floor(k / 8) * TREE_GAPY };
     });
     return pos;
 }
@@ -1299,7 +1355,7 @@ function setLayoutMode(value) {
 // By site: one block per site, biggest first, packed left to right in rows. Inside a block the site's devices are laid
 // out as the tree is (treePositions), from the site's best connected device, over the links between them. Devices with no
 // site share a "No site" block. Unknown nodes get no place here (physics and tuckUnknown put them by their device).
-var SITE_GAP = 260, SITE_MAXW = 3000;
+var SITE_GAP = 260, SITE_MAXW = 2400, SITE_COLS = 4;   // SITE_COLS: a wider row of a site wraps
 function sitePositions(data) {
     var bySite = {};
     data.nodes.forEach(function (n) { if (n.id.indexOf('dev:') === 0) { (bySite[n.site || ''] = bySite[n.site || ''] || []).push(n); } });
@@ -1309,7 +1365,7 @@ function sitePositions(data) {
         var ids = {};
         bySite[site].forEach(function (n) { ids[n.id] = true; });
         var sub = { nodes: bySite[site], edges: data.edges.filter(function (e) { return ids[e.from] && ids[e.to]; }) };
-        var p = treePositions(sub, autoRoot(sub)) || {};
+        var p = treePositions(sub, autoRoot(sub), { maxCols: SITE_COLS, stagger: data.nodes.length > BIG_MAP }) || {};
         var keys = Object.keys(p);
         if (!keys.length) { return; }
         var minX = Math.min.apply(null, keys.map(function (k) { return p[k].x; }));
@@ -1761,14 +1817,19 @@ function load() {
         treeOn = !!tree;
         updateMasterBar();
         cmpGrouped = cmpOption('cmp-group-btn');
-        // A big map, first time in this browser: start with LLDP and BGP only, and By site when nothing is placed yet.
+        // A big map, first time in this browser: start with fewer layers, and By site when nothing is placed yet.
         var devCount = data.nodes.filter(function (n) { return n.id.indexOf('dev:') === 0; }).length;
         if (!readOnlyView() && devCount > BIG_MAP) {
+            // Combine links is on for a big map, unless this browser chose either way. Not saved: it is no choice.
+            if (!combinePicked()) { setLayerButton(document.getElementById('combine-btn'), true); }
             if (layersAuto) {
                 layersAuto = false;
                 layersBig = true;
+                var start = ['lldp', 'bgp', 'ipsec'];
+                // A network that routes with OSPF only would fall apart without it.
+                if (cutOffWithout(rawData.edges, start, 'ospf')) { start.push('ospf'); }
                 document.querySelectorAll('.filters button[data-layer]').forEach(function (b) {
-                    setLayerButton(b, ['lldp', 'bgp', 'ipsec'].indexOf(b.getAttribute('data-layer')) !== -1);
+                    setLayerButton(b, start.indexOf(b.getAttribute('data-layer')) !== -1);
                 });
                 updateFilterMarker();
                 load();
@@ -1788,9 +1849,17 @@ function load() {
         var sitePlaced = [];
         if (layoutMode === 'site' && !treeOn) {
             var full = siteRelayout || !data.nodes.some(function (n) { return n.id.indexOf('dev:') === 0 && n.x !== undefined; });
+            // The places come from every link, so they are the same whatever layers are shown: ask for them once.
+            if (full && siteLinks === null && !readOnlyView() && shownLayers().length < layerCount()) {
+                fetch('/api/topology').then(function (r) { return r.ok ? r.json() : false; }).catch(function () { return false; })
+                    .then(function (all) { if (seq === loadSeq) { siteLinks = all; load(); } });
+                return;
+            }
+            var allLinks = siteLinks;
+            siteLinks = null;
             siteRelayout = false;
             if (full) {
-                var sp = sitePositions(data);
+                var sp = sitePositions(allLinks ? groupUnknown(hideFiltered(allLinks)) : data);
                 if (network) { network.destroy(); network = null; }
                 data.nodes = data.nodes.map(function (n) {
                     var c = Object.assign({}, n);
@@ -1843,6 +1912,7 @@ function load() {
             dimMap();   // a selected device keeps its links in focus through a refresh
             labelSize();   // a new or renamed device: size the names again
             if (newFree.length) { network.stabilize(200); }
+            refreshCards();   // an open card shows what this answer says
             if (treeChanged) { setTimeout(fitMap, 100); }
             return;
         }
@@ -1903,6 +1973,9 @@ function load() {
             else { closeNodePanel(); closeLinkPanel(); }
             updateLldpLabels();   // the selected LLDP link shows its ports
             network.redraw();
+            var shown = params.nodes.length ? params.nodes[0] : (link && link.indexOf('name|') === 0 ? link.slice(5) : null);
+            if (shown) { keepClear(network.getPositions([shown])[shown]); }
+            else if (link && link.indexOf('bundle|') !== 0) { keepClear(linkMiddle(link)); }
         });
         network.on('doubleClick', function (params) {
             if (params.nodes.length) {
@@ -1948,8 +2021,9 @@ function saveLayers() {
 }
 
 // Put the toggles back the way they were left; all on when nothing is saved, except on a big map (load() then starts with
-// LLDP and BGP only: layersAuto). That start is not a filter the viewer chose, so it shows no FILTERED marker (layersBig).
+// fewer layers: layersAuto). That start is not a filter the viewer chose, so it shows no FILTERED marker (layersBig).
 var layersAuto = false, layersBig = false;
+var siteLinks = null;   // the map with every layer, fetched for one full By site layout (false: the request failed)
 function restoreLayers() {
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(LAYER_KEY)); } catch (e) { saved = null; }
@@ -2184,58 +2258,62 @@ function toggleAsAreas(btn) {
 }
 
 // "Tidy AS areas": put the routers of each AS in a block of their own so the boxes do not overlap, then save the
-// places. Blocks are packed left to right in rows; nodes with no AS go in rows below them, each as close as it can get under
-// the nodes it links to (the mean x of its linked nodes), so its lines run down rather than across the whole map.
+// places. A node with no AS (a switch, a firewall) goes under the AS it links to most (homeGroups in mapgeo.js), below
+// that AS box. Blocks are packed left to right in rows, about as wide as the window's shape asks for; a node that
+// belongs to no AS goes in rows below them all.
+var TIDY_CW = 170, TIDY_CH = 140, TIDY_GAP = 110, TIDY_UNDER = 120, TIDY_SHAPE = 2.2;
 function tidyAsAreas() {
     if (!network || !nodeSet) { return; }
     if (treeOn) { toast('stop the focus first: this would change the saved places'); return; }
-    var groups = {}, rest = [];
+    var groups = {}, rest = [], asOf = {};
     nodeSet.getIds().forEach(function (id) {
-        if (nodeAs[id] !== undefined) { (groups[nodeAs[id]] = groups[nodeAs[id]] || []).push(id); } else { rest.push(id); }
+        if (nodeAs[id] !== undefined) { (groups[nodeAs[id]] = groups[nodeAs[id]] || []).push(id); asOf[id] = String(nodeAs[id]); }
+        else { rest.push(id); }
+    });
+    // An AS seen only on unknown nodes (an unknown BGP peer) gets no block of its own: it goes under the AS that sees it.
+    Object.keys(groups).forEach(function (asn) {
+        if (groups[asn].some(function (id) { return id.indexOf('dev:') === 0; })) { return; }
+        groups[asn].forEach(function (id) { delete asOf[id]; rest.push(id); });
+        delete groups[asn];
     });
     var asns = Object.keys(groups);
     if (!asns.length) { toast('no BGP AS on the map'); return; }
     asns.sort(function (a, b) { return groups[b].length - groups[a].length; });
-    var CW = 170, CH = 140, GAP = 110, MAXW = 1400;
+    var home = homeGroups(rest.slice().sort(), edgeSet ? edgeSet.get() : [], asOf, function (id) { return nodeSite[id]; });
+    var under = {}, loose = [];
+    rest.sort().forEach(function (id) { if (home[id] !== undefined) { (under[home[id]] = under[home[id]] || []).push(id); } else { loose.push(id); } });
+    // A block: the routers in a square grid, their other nodes in staggered rows under it.
+    var blocks = asns.map(function (asn) {
+        var ids = groups[asn], more = under[asn] || [];
+        var cols = Math.ceil(Math.sqrt(ids.length)), wide = Math.max(cols, Math.min(more.length, 4));
+        var rows = Math.ceil(ids.length / cols);
+        var extra = more.length ? TIDY_UNDER + (Math.ceil(more.length / wide) - 1) * TIDY_CH + 60 : 0;
+        return { ids: ids, more: more, cols: cols, wide: wide, rows: rows, w: wide * TIDY_CW, h: rows * TIDY_CH + extra };
+    });
+    var area = blocks.reduce(function (sum, b) { return sum + (b.w + TIDY_GAP) * (b.h + TIDY_GAP); }, 0);
+    var maxW = Math.max(1400, Math.sqrt(area * TIDY_SHAPE));
     var all = network.getPositions(nodeSet.getIds());
     var x0 = Infinity, y0 = Infinity;
     Object.keys(all).forEach(function (id) { x0 = Math.min(x0, all[id].x); y0 = Math.min(y0, all[id].y); });
     var x = 0, y = 0, rowH = 0;
-    asns.forEach(function (asn) {
-        var ids = groups[asn], cols = Math.ceil(Math.sqrt(ids.length)), rows = Math.ceil(ids.length / cols);
-        var w = cols * CW, h = rows * CH;
-        if (x > 0 && x + w > MAXW) { x = 0; y += rowH + GAP; rowH = 0; }
-        ids.forEach(function (id, i) { network.moveNode(id, x0 + x + (i % cols) * CW, y0 + y + Math.floor(i / cols) * CH); });
-        x += w + GAP; rowH = Math.max(rowH, h);
+    blocks.forEach(function (b) {
+        if (x > 0 && x + b.w > maxW) { x = 0; y += rowH + TIDY_GAP; rowH = 0; }
+        var inner = (b.wide - b.cols) * TIDY_CW / 2;   // the routers sit in the middle of a wider block
+        b.ids.forEach(function (id, i) {
+            network.moveNode(id, x0 + x + inner + (i % b.cols) * TIDY_CW, y0 + y + Math.floor(i / b.cols) * TIDY_CH);
+        });
+        var top = y + (b.rows - 1) * TIDY_CH + TIDY_UNDER;
+        b.more.forEach(function (id, i) {
+            // Every other one a little lower, so a link along the row does not run through the node between.
+            network.moveNode(id, x0 + x + (i % b.wide) * TIDY_CW, y0 + top + Math.floor(i / b.wide) * TIDY_CH + (i % 2) * 60);
+        });
+        x += b.w + TIDY_GAP; rowH = Math.max(rowH, b.h);
     });
-    var ry = y + rowH + GAP;
-    // Where each node without an AS wants to be: the mean x of the AS nodes it links to; failing that, of the other
-    // no-AS nodes it links to (second pass). A node linked to nothing placed goes last.
-    var placed = network.getPositions(nodeSet.getIds()), near = {}, want = {};
-    (edgeSet ? edgeSet.get() : []).forEach(function (e) {
-        (near[e.from] = near[e.from] || []).push(e.to);
-        (near[e.to] = near[e.to] || []).push(e.from);
+    var perRow = Math.max(8, Math.floor(maxW / TIDY_CW));
+    loose.forEach(function (id, i) {
+        network.moveNode(id, x0 + (i % perRow) * TIDY_CW, y0 + y + rowH + TIDY_GAP + Math.floor(i / perRow) * TIDY_CH);
     });
-    function meanX(id, from) {
-        var xs = (near[id] || []).filter(function (o) { return from(o) !== undefined; }).map(from);
-        return xs.length ? xs.reduce(function (a, b) { return a + b; }, 0) / xs.length : undefined;
-    }
-    rest.forEach(function (id) { want[id] = meanX(id, function (o) { return nodeAs[o] !== undefined ? placed[o].x : undefined; }); });
-    rest.forEach(function (id) { if (want[id] === undefined) { want[id] = meanX(id, function (o) { return want[o]; }); } });
-    rest.sort(function (a, b) {
-        return (want[a] === undefined) - (want[b] === undefined) || (want[a] || 0) - (want[b] || 0);
-    });
-    // Each takes the free slot nearest its wish in the first row that has one (slots are CW apart, MAXW wide at least).
-    var slots = Math.max(8, Math.ceil(MAXW / CW) + 1), taken = {};
-    rest.forEach(function (id) {
-        var col = want[id] === undefined ? slots - 1 : Math.max(0, Math.min(slots - 1, Math.round((want[id] - x0) / CW)));
-        for (var row = 0; ; row++) {
-            for (var d = 0; d < slots; d++) {
-                var c = [col + d, col - d].filter(function (v) { return v >= 0 && v < slots && !taken[row + ':' + v]; })[0];
-                if (c !== undefined) { taken[row + ':' + c] = true; network.moveNode(id, x0 + c * CW, y0 + ry + row * CH); return; }
-            }
-        }
-    });
+    tuckUnknown();   // an unknown node goes next to the device that sees it
     savePositions(nodeSet.getIds());
     fitMap();
     network.redraw();
@@ -2259,6 +2337,7 @@ function asBoxes(pos, skip) {
 // By site: one box per site around its devices, drawn under the AS boxes: thin solid line, the site name top left.
 var nodeSite = {};   // device node id -> its site ('' = none)
 var SITE_PAD = 34;
+var SITE_HEAD_MAX = 160;   // a site box grows no further than this to lift its title
 // The two blocks of a grouped compare, drawn in place of the site and AS boxes.
 function drawCompareAreas(ctx) {
     var pos = network.getPositions(), boxes = {};
@@ -2307,11 +2386,12 @@ function drawSiteAreas(ctx) {
         var b = asRect(pos[id]), k = nodeSite[id];
         boxes[k] = boxes[k] ? unionRect(boxes[k], b) : b;
     });
+    var asTitles = asTitleRects();
     ctx.save();
     Object.keys(boxes).forEach(function (site) {
         var b = boxes[site], pad = SITE_PAD;
         var title = site || 'No site', w = b.right - b.left + 2 * pad;
-        var size = titleSize(title, 16, w - 20), head = size - 2;   // head: the extra height the title needs on top
+        var place = siteTitle(title, b, asTitles), size = place.size, head = place.head;
         var x = b.left - pad, y = b.top - pad - head, h = b.bottom - b.top + 2 * pad + head;
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, 6);
@@ -2697,7 +2777,7 @@ function paintEdges() {
     edgeSet.update(edgeSet.get().map(function (e) {
         var alpha = edgeOpacity(e.from, e.to);
         if (cmpOn()) { alpha = Math.min(alpha, compareAlpha(e.cmp)); }
-        return { id: e.id, color: Object.assign({}, e.color, { opacity: alpha }) };
+        return { id: e.id, color: Object.assign({}, e.color, { opacity: alpha * (e.faint || 1) }) };
     }));
 }
 
@@ -2734,6 +2814,116 @@ function goToNode(id) {
     showNodePanel(id);
     network.selectNodes([id]);
     network.focus(id, { scale: network.getScale(), animation: { duration: 400, easingFunction: 'easeInOutQuad' } });
+}
+
+// A link's place in a card: down first, then flapping, then the rest; and the word that marks it.
+function linkRank(e) { return e.up === false ? 0 : (e.flapping ? 1 : 2); }
+function linkProblem(e) { return e.up === false ? 'DOWN' : (e.flapping ? 'FLAPPING' : ''); }
+function linksByState(list) {
+    return list.map(function (e, i) { return { e: e, i: i }; })
+        .sort(function (a, b) { return linkRank(a.e) - linkRank(b.e) || a.i - b.i; })
+        .map(function (x) { return x.e; });
+}
+
+// The Links list of the device card. A problem is marked and listed first; a line at the top counts them.
+function renderNodeLinks(id) {
+    var label = {};
+    rawData.nodes.forEach(function (n) { label[n.id] = n.label; });
+    var links = document.getElementById('np-links');
+    links.textContent = '';
+    var mine = linksByState(rawData.edges.filter(function (e) { return e.from === id || e.to === id; }));
+    var down = mine.filter(function (e) { return e.up === false; }).length;
+    var flapping = mine.filter(function (e) { return e.up !== false && e.flapping; }).length;
+    if (down || flapping) {
+        var sum = addRow(links, 'problems', [down ? down + ' down' : '', flapping ? flapping + ' flapping' : ''].filter(Boolean).join(', '));
+        sum.className = 'v link-bad';
+    }
+    mine.forEach(function (e) {
+        var other = e.from === id ? e.to : e.from;
+        var otherNode = rawData.nodes.filter(function (n) { return n.id === other; })[0];
+        var cell = addRow(links, e.layer, '');
+        var problem = linkProblem(e);
+        if (problem) {
+            var mark = document.createElement('span');
+            mark.className = e.up === false ? 'link-bad' : 'link-flap';
+            mark.textContent = problem + ' ';
+            cell.appendChild(mark);
+        }
+        // The other end of a link to a known device (and still on the map) is a link: click it to move the selection there.
+        if (otherNode && !otherNode.ghost && nodeSet && nodeSet.get(other)) {
+            var go = document.createElement('button');
+            go.type = 'button';
+            go.className = 'linklike';
+            go.textContent = label[other];
+            go.title = 'Select ' + label[other];
+            go.onclick = function () { goToNode(other); };
+            cell.appendChild(go);
+            cell.appendChild(document.createTextNode(' '));
+        } else {
+            cell.appendChild(document.createTextNode((label[other] || '?') + ' '));
+        }
+        cell.appendChild(portSpan(e));
+    });
+    if (!mine.length) { addRow(links, '', 'none shown'); }
+}
+
+// After a refresh of the map: an open card shows the new state. Left alone while the viewer is writing in it (a note, a
+// map name): drawing the card again would throw the text away.
+function cardBusy(panel) {
+    var at = document.activeElement;
+    return !!panel.dataset.dirty || !!(at && panel.contains(at) && /^(INPUT|TEXTAREA)$/.test(at.tagName) && at.type !== 'checkbox');
+}
+// Which link the card shows: its ends and protocol, and which of several such links. Not its id: that holds the label,
+// and the label of a BGP, OSPF or IPsec link holds the state, so a link that changes state gets a new id.
+var cardLink = null;
+function sameEnds(edges, ref) {
+    return edges.filter(function (e) {
+        var ends = (e.from === ref.from && e.to === ref.to) || (e.from === ref.to && e.to === ref.from);
+        return ends && (ref.layer === null || e.layer === ref.layer);
+    });
+}
+function linkAgain(ref) {
+    var list = sameEnds(rawData.edges, ref);
+    var exact = list.filter(function (e) { return edgeKey(e) === ref.key; })[0];
+    return exact || list[Math.min(ref.at, list.length - 1)] || null;
+}
+function refreshCards() {
+    var linkPanel = document.getElementById('link-panel'), nodePanel = document.getElementById('node-panel');
+    if (selectedLink && linkPanel.style.display === 'block' && !cardBusy(linkPanel)) {
+        var top = linkPanel.scrollTop, id = selectedLink;
+        if (combinedMembers[id]) { showCombinedPanel(id); }
+        else if (!cardLink) { closeLinkPanel(); }
+        else {
+            // A combined line that is no more (a link of it went down): show the pair's first link, a problem before the rest.
+            var now = cardLink.layer === null ? linksByState(sameEnds(lastEdges, cardLink))[0] : linkAgain(cardLink);
+            if (now) { showLinkPanel(edgeKey(now)); updateLldpLabels(); } else { closeLinkPanel(); }
+        }
+        linkPanel.scrollTop = top;
+    }
+    if (selectedNode && nodePanel.style.display === 'block' && rawData.nodes.some(function (n) { return n.id === selectedNode; })) {
+        renderNodeLinks(selectedNode);
+    }
+}
+
+// A card opens over the left of the map. When what was picked lies under it, the map is moved (never zoomed) to show it.
+var CARD_CLEAR = 140;   // screen px between the card and what was picked
+function keepClear(point) {
+    var panel = ['node-panel', 'link-panel'].map(function (n) { return document.getElementById(n); })
+        .filter(function (p) { return p.style.display === 'block'; })[0];
+    if (!panel || !network || !point) { return; }
+    var card = panel.getBoundingClientRect(), map = network.body.container.getBoundingClientRect(), at = network.canvasToDOM(point);
+    var x = at.x + map.left, y = at.y + map.top;
+    if (x > card.right + CARD_CLEAR / 2 || y > card.bottom + CARD_CLEAR / 2) { return; }
+    var shift = card.right + CARD_CLEAR - x, view = network.getViewPosition();
+    network.moveTo({ position: { x: view.x - shift / network.getScale(), y: view.y },
+                     animation: { duration: 250, easingFunction: 'easeInOutQuad' } });
+}
+// The middle of a drawn link, for keepClear.
+function linkMiddle(id) {
+    var e = edgeSet && edgeSet.get(id);
+    if (!e) { return null; }
+    var pos = network.getPositions();
+    return pos[e.from] && pos[e.to] ? curvePoint(pos[e.from], pos[e.to], e.smooth, 0.5) : null;
 }
 
 function showNodePanel(id) {
@@ -2779,30 +2969,7 @@ function showNodePanel(id) {
             }
         });
     }
-    var links = document.getElementById('np-links');
-    links.textContent = '';
-    var mine = rawData.edges.filter(function (e) { return e.from === id || e.to === id; });
-    mine.forEach(function (e) {
-        var other = e.from === id ? e.to : e.from;
-        var otherNode = rawData.nodes.filter(function (n) { return n.id === other; })[0];
-        var cell = addRow(links, e.layer, '');
-        // The other end of a link to a known device (and still on the map) is a link: click it to move the selection there.
-        if (otherNode && !otherNode.ghost && nodeSet && nodeSet.get(other)) {
-            var go = document.createElement('button');
-            go.type = 'button';
-            go.className = 'linklike';
-            go.textContent = label[other];
-            go.title = 'Select ' + label[other];
-            go.onclick = function () { goToNode(other); };
-            cell.appendChild(go);
-            cell.appendChild(document.createTextNode(' '));
-            cell.appendChild(portSpan(e));
-        } else {
-            cell.textContent = (label[other] || '?') + ' ';
-            cell.appendChild(portSpan(e));
-        }
-    });
-    if (!mine.length) { addRow(links, '', 'none shown'); }
+    renderNodeLinks(id);
     nameEditor(document.getElementById('np-name'), node);
     noteEditor(document.getElementById('np-note'), id);
     document.getElementById('np-hide').checked = !!hiddenNodes[id];
@@ -2852,6 +3019,11 @@ function hideNode(hide) {
     load();
 }
 
+['node-panel', 'link-panel'].forEach(function (name) {
+    var panel = document.getElementById(name);
+    panel.addEventListener('input', function (ev) { if (ev.target.type !== 'checkbox') { panel.dataset.dirty = '1'; } });
+});
+
 // The legend starts closed (it covers part of the map); open or closed is remembered in this browser.
 var LEGEND_KEY = 'confetti-topo-legend-open';
 try { document.getElementById('legend-box').open = localStorage.getItem(LEGEND_KEY) === '1'; } catch (e) { /* closed */ }
@@ -2887,11 +3059,13 @@ var COMBINED_STATE = { lldp: 'cable seen', bgp: 'up', ospf: 'up', ipsec: 'up', d
 function showCombinedPanel(edgeId) {
     var list = combinedMembers[edgeId];
     if (!list) { return; }
+    delete document.getElementById('link-panel').dataset.dirty;
     closeNodePanel();
     selectedLink = edgeId;
     var label = {};
     rawData.nodes.forEach(function (n) { label[n.id] = n.label; });
     var from = list[0].from, to = list[0].to;
+    cardLink = { from: from, to: to, layer: null, key: edgeId, at: 0 };
     document.getElementById('lp-title').textContent = 'Combined links';
     document.getElementById('lp-sub').textContent = (label[from] || from) + '  <->  ' + (label[to] || to);
     var info = document.getElementById('lp-info');
@@ -2941,8 +3115,12 @@ function closeBundleButton(actions, edge) {
 function showLinkPanel(edgeId) {
     var edge = rawData && rawData.edges.filter(function (e) { return edgeKey(e) === edgeId; })[0];
     if (!edge) { return; }
+    delete document.getElementById('link-panel').dataset.dirty;
     closeNodePanel();
     selectedLink = edgeId;
+    var ref = { from: edge.from, to: edge.to, layer: edge.layer, key: edgeId };
+    ref.at = Math.max(0, sameEnds(rawData.edges, ref).indexOf(edge));
+    cardLink = ref;
     var label = {};
     rawData.nodes.forEach(function (n) { label[n.id] = n.label; });
     document.getElementById('lp-title').textContent = LINK_KIND[edge.layer] || edge.layer;
@@ -3051,6 +3229,7 @@ function renameOnMap(id) {
     network.selectNodes([id]);
     var field = document.querySelector('#np-name input');
     if (field) { field.focus(); field.select(); }
+    if (nodeSet.get(id)) { keepClear(network.getPositions([id])[id]); }
 }
 
 function noteEditor(box, target) {

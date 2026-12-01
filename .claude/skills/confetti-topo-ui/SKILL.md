@@ -47,7 +47,7 @@ CDN.
   its label holds a state. A new colour goes in every theme block and both colour layouts (R60). Compare logic is
   `static/compare.js` (R59); nothing is saved while Compare or History is shown.
 - Geometry that a check should run (AS area boxes, where a far shared unknown node goes, link lanes, label places) is in
-  `static/mapgeo.js` (R62, R63, R69).
+  `static/mapgeo.js` (R62, R63, R69, R72, R74).
   Anything that moves a node writes the shared saved places: its trigger must be false after the move.
 - Fit: `fitMap(ids)`; the ▾ menu is `openFitMenu`.
 - vis.js draws on a canvas, so it needs literal colour strings. Read them with `themeColor('--blue')` each time
@@ -59,7 +59,10 @@ CDN.
   is red and dashed. Links between the same two nodes get one lane each (`withLanes` / `fitLanes`), and the page draws
   link labels itself (`drawLinkLabels`): set an edge's text in `mapLabel`, never in vis's `label` (constraint 51). It also
   draws the names of selected, neighbouring, pointed-at and searched nodes when vis's are too small (`syncNameTags`,
-  constraint 52). "Combine links" never takes in a down or flapping link (constraint 53). Keep
+  constraint 52). "Combine links" never takes in a down or flapping link (constraint 53). A new node card or link card
+  field must survive `refreshCards` (find a link by ends and protocol, not by id; constraint 55). Box titles are placed by
+  `asTitleRects` / `siteTitle`, which the label placing also uses (constraint 57). A big map's defaults must not hide what
+  holds the network together (constraint 56). Keep
   the legend in step with any new style.
 - Empty state: a plain message and `network.destroy()`.
 

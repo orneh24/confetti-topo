@@ -142,7 +142,8 @@ title reads `AS <n> - degraded` / `- down`; what is down is added only while the
 node card always says it (constraint 50; not in Compare). Where boxes of two AS would meet, an AS is drawn as several
 boxes with the same label (`asAreas` in `static/mapgeo.js`; no node moves, constraint 44). `/topology?device=<id>` selects and centres on that device once (the Recent changes page links there).
 Right-click **Focus on device** makes one device the master: a tree layout from it, one row per hop over the shown links
-(`treePositions` in topology.html). It is per browser (`confetti-topo-master`), and the tree is never saved to `node_positions`
+(`treePositions` in topology.html; rows are ordered by the linked nodes above, a wide row wraps, and a map of more than
+`BIG_MAP` devices staggers them: `treeRows` in `static/mapgeo.js`, constraint 54). It is per browser (`confetti-topo-master`), and the tree is never saved to `node_positions`
 (`savePositions` returns while `treeOn`).
 
 Who is that neighbor? Two steps:
@@ -184,14 +185,18 @@ with `treePositions` from the site's `autoRoot`, blocks packed in rows; the plac
 right of its site's last row, or on a row below when that would run into another site's box (`siteSlot`), a subnet dot goes under
 its lowest device, midway between them when it spans sites (`placeSubnets`), and the page draws a solid box per site under the AS
 areas (`drawSiteAreas`). On a
-map with more than `BIG_MAP` (20) devices, a browser with no saved choice starts with only LLDP + BGP shown (no FILTERED marker,
-`layersBig`) and, with no saved places, in By site. A pair of nodes with one link draws it straight; parallel links curve into their lanes. The **Combine links** button draws the
-healthy links of a pair as one line (`combineLinks` in `static/mapgeo.js`, constraint 53; the layer colours, state labels and
-default-route arrow of those links are then on the line's card only).
+map with more than `BIG_MAP` (20) devices, a browser with no saved choice starts with LLDP, BGP and IPsec shown, plus OSPF when a
+device would be cut off without it (no FILTERED marker, `layersBig`), with Combine links on and, with no saved places, in By site.
+A full By site layout is worked out from every layer, also hidden ones (constraint 56). A pair of nodes with one link draws it straight
+unless it would run through another node: then it bends round it; parallel links curve into their lanes and bend together. The **Combine links** button draws the
+healthy links of a pair as one line (`combineLinks` in `static/mapgeo.js`, constraint 53; the layer colours and state
+labels of those links are then on the line's card only; the default-route arrow stays when the default routes agree).
 Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and below 60 % zoom the vendor mark is dropped (`zoomDetail`).
 The **Labels** dropdown (Default / Hover only / Off, `confetti-topo-label-mode`, per browser) sets when link labels show (`edgeLabel`).
-Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label (and those of the selected device's links) is readable at any zoom, wrapped when long (`edgeFont`, `edgeWrap`). The Compare row is hidden until the **Compare...** button in Actions or a `?compare=` link opens it (`showCompareRow`; not saved).
-The toolbar is three groups, Show (layers, unknown nodes) / Look / Actions (Fit, Tidy AS areas, Re-arrange, History, an Export menu); a switched-on toggle is filled. The **Fit** button is `fitMap`; it leaves room for the Devices list and an open legend. The ▾ beside it (`openFitMenu`) zooms to the known devices only or to the nodes of one shown layer's links (the view only, nothing saved). An open node or link card takes the legend's place at full height (`fitNodePanel`). "Tidy AS areas" puts each node with no AS in the free slot nearest the mean x of the nodes it links to. On this full-height page the footer's "Is it DNS..?" / "Make it rain!" are in the map's right-click menu instead. Selecting a device fades every node and link that is not it or one link away (`dimMap`, `selNear`,
+Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label is readable at any zoom, wrapped when long, and stays inside the map. With a device selected, only its down and flapping
+links keep a label on screen; the others show theirs when pointed at (constraint 55). The Compare row is hidden until the **Compare...** button in Actions or a `?compare=` link opens it (`showCompareRow`; not saved).
+The toolbar is three groups, Show (layers, unknown nodes) / Look / Actions (Fit, Tidy AS areas, Re-arrange, History, an Export menu); a switched-on toggle is filled. The **Fit** button is `fitMap`; it leaves room for the Devices list and an open legend. The ▾ beside it (`openFitMenu`) zooms to the known devices only or to the nodes of one shown layer's links (the view only, nothing saved). An open node or link card takes the legend's place at full height (`fitNodePanel`). "Tidy AS areas" puts the nodes with no AS under the block of the AS they link to most (`homeGroups`); an AS seen only on unknown nodes
+gets no block of its own. On this full-height page the footer's "Is it DNS..?" / "Make it rain!" are in the map's right-click menu instead. Selecting a device fades every node and link that is not it or one link away (`dimMap`, `selNear`,
 `edgeOpacity`; combined with the search fade, nothing saved). While the search box has text, only a match's links stay
 clear. The names of the selected node, its neighbours, the node pointed at and search matches stay readable at any
 zoom, and an opened site bundle can be closed again (link card, right-click menu; constraint 52).
@@ -311,7 +316,7 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   **Recent changes** has "Hide flapping" and "Fold flapping" (on): the changes of one flapping item are one row, and its details pane lists them all. **Syslog** has 7 and 14 day
   windows, a count per severity and "Load older messages" (the server answers 2000 rows at most; the 15 s refresh waits while older rows are shown). Backups and the Settings
   credentials table have a filter box (`static/tablefilter.js`, `data-filter-table`; a bulk apply only touches the rows shown). On the topology, By site has "Bundle site links":
-  the links between two sites are one dashed line with a count between their best linked devices (`bundleEdge`); a session that is down, the selected device's links and a
+  the links between two sites are one wide faint band with a count between their best linked devices (`bundleEdge`; what is in it shows while pointed at); a session that is down, the selected device's links and a
   bundle clicked open stay drawn; it is `confetti-topo-bundle-links`. AS areas start off in By site, and a list of more than 20 devices is grouped by site.
 - **Page help**: an empty Syslog page shows the IOS `logging host` lines for this server; Templates has "+ New from example". The Devices page puts the table first (sortable, Columns chooser) and folds "Add or discover devices"
   and "Unknown LLDP neighbors".
@@ -536,7 +541,8 @@ topo/
   static/confetti-links.js — the header shortcut buttons to the other Confetti projects (URLs from the Settings page, `GET /api/settings/links`); opens in a new tab; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
   static/dashgrid.js   — the dashboard's (and device page's, `page: 'device'`; the saved key is `<prefix>-<page>-layout`) movable and resizable widgets (`data-box` is the attribute name, kept). Move: drag a `.section[data-box]` by its header (pointer events on `document`, not pointer capture: moving the node in the DOM drops the capture); a `.dg-ghost` clone follows the pointer and the original stays as the drop place (`.dg-drag`); a drop on the middle band of another widget (outlined `dg-join`) shares a row with it and the widgets that were on its row when the drag began, each getting the columns its content needs (`joinRow`, the first pinned to column 1 via `state.row`); a drop in a row's empty space (`emptySpace`) puts it beside that row. Resize: drag the corner (width snaps to whole columns, all columns is kept as the full row at any width, height free; only the direction dragged is saved, 6 px slack; a widget with its own height is not stretched; a widget at the right edge is widened by pushing the corner against the window edge; double-click gives the original size). Drag and resize scroll the page near its edges and Escape cancels them. "Reset layout" and, with `autoSort: true`, "Auto sort layout" (`autoSort()`: drops saved sizes and packs the widgets in their current order: each row starts with the next widget and later ones that fit the free columns and are at least half as high join it; a row is widened to fill the columns, a tall `.wide` widget gets a row of its own, up to three short ones share one, each gets at least the columns its content needs and is stretched to its row height (`state.fill`); a hidden widget is skipped). While the arrangement is Auto sort's own (`state.auto`) it is sorted again on Collapse / Expand and when the window width changes the column count, always from the order before the first sort (`state.base`); moving or resizing ends that (constraint 49). Sorting that happens by itself waits 1.5 s after the page opens. A "Lock layout" button (`state.locked`) stops moving, resizing, Reset, Auto sort and the re-sort until "Unlock layout"; saved per browser in `confetti-topo-dashboard-layout`. Injects its own CSS; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
   static/compare.js    — the topology page's Compare logic (edgeKey, matchEdges, buildCompare), run by node in R59
-  static/mapgeo.js     — the topology page's geometry: AS area boxes (asAreas) and where a far shared unknown node may go; run by node in R62, R63
+  static/mapgeo.js     — the topology page's geometry: AS area boxes, where a far shared unknown node may go, link lanes and labels, combined
+                         links, tree rows, link bends, cut-off layers; run by node in R62, R63, R69, R71, R72, R74
   static/ctxmenu.js    — right-click menus, loaded once by base.html (menu CSS at the end of layout.css); the SAME file as in confetti-traffic, copy it by hand and keep the two identical. A row carries data-ctx="<type>" and the page calls ctxMenu.register(type, fn(el, ev)); `ctxMenu.extend(fn(target, ev))` adds items to every menu (colresize.js); one document-level listener finds the row. Fill data-* attributes with ctxMenu.attr(), never esc(). A destructive item is `danger: true`, goes last and must ask confirm() (R29 fails a page that has one without). Used by every page: rows and a `page` menu for empty space (`document.documentElement.setAttribute('data-ctx', 'page')`; header/nav/footer keep the browser menu) on the dashboard, devices, device (one `row` menu per table body), conflicts, settings and changes pages, and the topology map (ctxMenu.open from vis's `oncontext`). Rows are looked up by id when the menu opens, because the tables are rebuilt on every refresh; a destructive item reuses the page's own confirming function. R29 checks it
   static/fold.js       — Collapse / Expand for `.section[data-fold]` (`data-fold-default="closed"`) and every dashboard widget; the
                          choice per page and box in `confetti-topo-folded`; `fold.open(id)`. topo only (not shared)
@@ -821,11 +827,36 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     (`findSearchNear` runs before `toVisEdges`). An opened bundle has Close bundle in the link card and the right-click
     menu. Labels Off also hides bundle counts. Not in Compare (it sizes its own names). Checked by R70.
 
-53. **A combined line never hides a problem.** "Combine links" (off by default, `confetti-topo-combine-links`, per browser)
+53. **A combined line never hides a problem.** "Combine links" (`confetti-topo-combine-links`, per browser; off, except on a big
+    map with no saved choice, constraint 56)
     draws one line for the links between the same two nodes that have no problem. A link that is down or flapping keeps
     its own line, also in a site bundle. The combined line is solid and neutral and never says its links are up (a cable,
     subnet or default route reports no such state). Its protocols show on hover or selection (not with Labels Off), a
     click lists each link with a way to its own card (notes stay per link), and Compare never combines. Checked by R71.
+
+54. **A layout keeps a branch together and gets links out of the way without moving what the viewer placed.** A tree row follows
+    the mean place of the linked nodes above, a wide row wraps, and only a map of more than `BIG_MAP` devices staggers rows (on a
+    small one a staggered node sits in the way of its neighbours' links). Tidy AS areas puts a node with no AS under the AS it
+    links to most. A link that would run through another node bends round it (`bowOffsets`, refitted when nodes move); all
+    links of a pair bend together, and bending moves no node. Saved places change only on Tidy AS areas, Re-arrange or picking
+    By site again. Checked by R72.
+
+55. **A card never hides what was picked, and shows the current state without throwing typing away.** The device card lists down
+    links first, then flapping, and marks them. After a refresh an open card is drawn again, found by its two ends, protocol and
+    position (a link's id holds its state text, so a state change gives a new id); a card with typed, unsaved text is left alone.
+    A card opened over the picked node or link moves the view, never the zoom, and Fit leaves room for it. With a device
+    selected, healthy link labels show on hover only; problem labels stay. Checked by R73.
+
+56. **A big map's first view hides nothing that holds it together.** OSPF is shown when a device would be cut off without it
+    (`cutOffWithout`); By site places come from every layer, shown or not (not in History or Compare); Combine links is on
+    when the browser has no saved choice, and that is not saved. A site bundle is a wide, faint, solid band (unlike a link or
+    a combined line) that says its count, and what is in it while pointed at. A combined line keeps a default route's arrow
+    only when its default routes agree. Checked by R74.
+
+57. **Titles do not cover each other, and DOS Blue tells the kinds of link apart.** A site box grows until its title is clear of
+    every AS title (`siteTitle`; the title drawn and the box labels keep off are the same). DOS Blue has its own colour for
+    LLDP, OSPF, default route, eBGP, IPsec and down, and a longer dash for a down link; Neon Green keeps one hue. Checked by
+    R75.
 
 ## Regression gate
 
@@ -849,7 +880,11 @@ a degraded AS (R68, constraint 50);
 parallel links and their labels (R69, constraint 51);
 the names, search, bundle and label rules of a big map (R70, constraint 52);
 Combine links (R71, constraint 53);
-the next constraint (54) takes `R72`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+big-map layouts and bent links (R72, constraint 54);
+open cards and quiet labels (R73, constraint 55);
+a big map's first view and site bundles (R74, constraint 56);
+site and AS titles and the DOS Blue link colours (R75, constraint 57);
+the next constraint (58) takes `R76`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

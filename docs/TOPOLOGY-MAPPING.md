@@ -148,8 +148,15 @@ The names of the selected node, its neighbours, the node pointed at and search m
 vis's name would be too small, the page draws it, placed like a link label. A search also fades the links that do not
 touch a match. An opened site bundle is closed from the link card or the right-click menu.
 
+On a big map, layouts order each row by the nodes it links to above, wrap and stagger wide rows, and bend a link round a
+node in its way (`treeRows`, `bowOffsets`; no node moves). With a device selected, only its down and flapping links keep a
+label on screen. A card lists problems first, is drawn again after a refresh (its link is found by ends and protocol,
+because the label holds the state), is left alone while it holds unsaved typing, and the view moves clear of it. A big
+map's first visit adds OSPF when a device would be cut off without it, and By site places come from every layer.
+
 **Combine links** (a toolbar button, off by default) draws one line for the healthy links between the same two nodes.
-Down and flapping links keep their own lines. Point at the line for the protocols; click it for each link.
+Down and flapping links keep their own lines. Point at the line for the protocols; click it for each link. It is on by
+itself on a big map until the browser saves a choice. A site bundle is a wide faint band, so it cannot be taken for a link.
 
 ### 5.2 Draw each cable (and session) once
 

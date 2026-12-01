@@ -3750,6 +3750,7 @@ def _():
                                      "openBundleOf", "closeBundle", "bundleEdge")) + r"""
 const bad = [];
 var UNKNOWN_FADE = 0.4, LINK_AWAY = 0.12, NAME_TAGS_MAX = 60, NAME_READ_PX = 10, HIDDEN_NAME = 'rgba(0,0,0,0)';
+var BUNDLE_FAINT = 0.35, hoveredEdge = null, lldpLabels = {}, restLabels = {};
 var hoveredNode = null, selected = null, searchText = '', searchHit = {}, selNear = {}, taggedNames = [], nameBackup = {};
 var expandedBundles = {}, labelMode = 'default', dimmed = 0;
 const nodeSite = { 'dev:1': 'a', 'dev:2': 'a', 'dev:3': 'b', 'dev:4': 'b' };
@@ -3875,6 +3876,209 @@ console.log(JSON.stringify(bad));
          "topology.html: the links left after bundling are combined, and only the kept ones are drawn singly", p)
     need('id="combine-btn" aria-pressed="false"' in page, "topology.html: Combine links is a toolbar button, off by default", p)
     need("showCombinedPanel(link)" in page, "topology.html: a click on a combined line must list its links", p)
+    return p
+
+
+def _page_node(names, body, tmp_name, geo_names=()):
+    """Run functions of the topology page (and of mapgeo.js) in node; body pushes what is wrong onto `bad`."""
+    node = shutil.which("node")
+    if not node:
+        raise Skip("no node: the page's functions were not run")
+    page = read("topo/templates/topology.html")
+
+    def fn(name):
+        m = re.search(r"^function %s\([^\n]*}\n" % name, page, re.M) or re.search(r"^function %s\(.*?^}\n" % name, page, re.M | re.S)
+        return m.group(0) if m else "function %s() { throw new Error('missing: %s'); }\n" % (name, name)
+
+    geo = os.path.join(ROOT, "topo", "static", "mapgeo.js")
+    script = "const geo = require(%s);\n" % json.dumps(geo)
+    script += "".join("const %s = geo.%s || (() => { throw new Error('missing: %s'); });\n" % (g, g, g) for g in geo_names)
+    script += "const bad = [];\n" + "".join(fn(n) for n in names) + body + "\nconsole.log(JSON.stringify(bad));\n"
+    tmp = os.path.join(TMP, tmp_name)
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(script)
+    r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return page, ["the functions did not run: " + r.stderr.strip()[-300:]]
+    return page, json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@check("R72", "a big map's layouts keep a branch together, wrap wide rows, put a node with no AS under its AS, and bend links round nodes")
+def _():
+    # Constraint 54.
+    page, p = _page_node(("treeCols", "treePositions"), r"""
+var TREE_GAPX = 170, TREE_GAPY = 160, TREE_SUBGAP = 110, BIG_MAP = 20;
+const treeRows = geo.treeRows, homeGroups = geo.homeGroups, bowOffsets = geo.bowOffsets;
+const node = (id) => ({ id: id, label: id });
+const link = (a, b) => ({ from: a, to: b });
+// a node linked to both branches sits between them, whichever reached it first
+const both = treePositions({ nodes: ['r', 'a', 'b', 'p', 'q', 's'].map(node),
+    edges: [link('r', 'a'), link('r', 'b'), link('a', 'p'), link('a', 'q'), link('b', 'p'), link('b', 's')] }, 'r');
+if (!(both.q.x < both.p.x && both.p.x < both.s.x)) { bad.push('a row follows the mean of the linked nodes above, not only the parent'); }
+// two branches: the names would interleave them, the parents must not
+const small = { nodes: ['r', 'a', 'b', 'a2', 'b1', 'a1', 'b2'].map(node),
+                edges: [link('r', 'a'), link('r', 'b'), link('a', 'a2'), link('b', 'b1'), link('a', 'a1'), link('b', 'b2')] };
+const at = treePositions(small, 'r');
+if (Math.max(at.a1.x, at.a2.x) >= Math.min(at.b1.x, at.b2.x)) { bad.push('a row must follow the nodes above, so a branch stays together'); }
+if (new Set(['a1', 'a2', 'b1', 'b2'].map((i) => at[i].y)).size !== 1) { bad.push('a small map keeps a row on one line'); }
+// a big map: forty nodes under one root
+const kids = Array.from({ length: 40 }, (_, i) => 'k' + (100 + i));
+const big = { nodes: ['r'].concat(kids).map(node), edges: kids.map((k) => link('r', k)) };
+const wide = treePositions(big, 'r');
+const xs = kids.map((k) => wide[k].x);
+if (Math.max(...xs) - Math.min(...xs) > 12 * TREE_GAPX) { bad.push('a wide row must wrap'); }
+const places = new Set(kids.map((k) => wide[k].x + ',' + wide[k].y));
+if (places.size !== kids.length) { bad.push('two nodes got one place'); }
+const byY = {};
+kids.forEach((k) => { (byY[wide[k].y] = byY[wide[k].y] || []).push(wide[k].x); });
+if (Object.keys(byY).length < 3) { bad.push('a big map staggers and wraps its rows'); }
+// a node with no AS: under the AS it links to most, also through another such node; with no link, by its site
+const asOf = { 'dev:1': 1, 'dev:2': 2, 'dev:3': 2 };
+const home = homeGroups(['dev:7', 'dev:8', 'dev:9'], [link('dev:7', 'dev:2'), link('dev:7', 'dev:3'), link('dev:7', 'dev:1'),
+    link('dev:8', 'dev:7')], asOf, (id) => ({ 'dev:9': 'x', 'dev:1': 'x', 'dev:2': 'y', 'dev:3': 'y' })[id]);
+if (String(home['dev:7']) !== '2' || String(home['dev:8']) !== '2' || String(home['dev:9']) !== '1') { bad.push('home AS: ' + JSON.stringify(home)); }
+// a link through a node bends, both directions of a pair together; a clear link stays straight; nothing is moved
+const pos = { a: { x: 0, y: 0 }, m: { x: 200, y: 0 }, b: { x: 400, y: 0 }, c: { x: 0, y: 300 } };
+const kept = JSON.stringify(pos);
+const bows = bowOffsets([{ id: 'one', from: 'a', to: 'b' }, { id: 'two', from: 'b', to: 'a' }, { id: 'free', from: 'a', to: 'c' }], pos);
+if (!bows.one) { bad.push('a link through a node must bend round it'); }
+if (bows.two !== -bows.one) { bad.push('the links of a pair must bend by the same amount, to the same side'); }
+if (bows.free !== 0) { bad.push('a link with nothing in the way stays straight'); }
+if (JSON.stringify(pos) !== kept) { bad.push('bending must move no node'); }
+""", "place_check.js")
+    need("opt.near = adj;" in page, "topology.html: a tree row must know what each node links to", p)
+    need("homeGroups(" in page, "topology.html: Tidy AS areas must put a node with no AS under its AS", p)
+    need("if (groups[asn].some(function (id) { return id.indexOf('dev:') === 0; })) { return; }" in page,
+         "topology.html: an AS seen only on unknown nodes gets no block of its own", p)
+    need("var bows = bowOffsets(items, pos);" in page and "bows = bowOffsets(all, pos);" in page,
+         "topology.html: the links must bend at first draw and again when nodes move", p)
+    need("stagger: data.nodes.length > BIG_MAP }, options" in page, "topology.html: only a big map staggers its rows", p)
+    return p
+
+
+@check("R73", "a card lists problems first, follows its link through a state change without losing typing, and the map moves clear of it")
+def _():
+    # Constraint 55.
+    page, p = _page_node(("edgeLabel", "linkRank", "linkProblem", "linksByState", "sameEnds", "linkAgain", "cardBusy", "keepClear"), r"""
+var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, focus = null, CARD_CLEAR = 140;
+function edgeKey(e) { return [e.from, e.to, e.layer, e.label].join('|'); }
+function focusId() { return focus; }
+const e = (layer, label, more) => Object.assign({ from: 'dev:1', to: 'dev:2', layer: layer, label: label, up: true }, more || {});
+const ok = e('bgp', 'ok'), flap = e('bgp', 'flap', { flapping: true }), down = e('ospf', 'down', { up: false });
+if (linksByState([ok, flap, down]).map((x) => x.label).join() !== 'down,flap,ok') { bad.push('down first, then flapping, then the rest'); }
+if (linkProblem(down) !== 'DOWN' || linkProblem(flap) !== 'FLAPPING' || linkProblem(ok) !== '') { bad.push('a problem is marked'); }
+if (edgeLabel(ok) !== 'ok') { bad.push('with nothing selected a BGP label shows'); }
+focus = 'dev:1';
+if (edgeLabel(ok) !== '') { bad.push('a healthy link of the selected device speaks on hover only'); }
+if (edgeLabel(down) !== 'down' || edgeLabel(flap) !== 'flap FLAPPING') { bad.push('a problem label stays'); }
+hoveredEdge = edgeKey(ok);
+if (edgeLabel(ok) !== 'ok') { bad.push('pointing at it shows the label'); }
+// the same link after its state changed: another label, so another id
+const before = { from: 'dev:1', to: 'dev:2', layer: 'ipsec', key: 'dev:1|dev:2|ipsec|IPsec down', at: 1 };
+const rawData = { edges: [e('ipsec', 'IPsec up'), e('ipsec', 'IPsec 2 up'), e('bgp', 'x')] };
+const again = linkAgain(before);
+if (!again || again.label !== 'IPsec 2 up') { bad.push('the card must find its link by ends, protocol and position: ' + JSON.stringify(again)); }
+if (linkAgain({ from: 'dev:5', to: 'dev:6', layer: 'ipsec', key: '', at: 0 }) !== null) { bad.push('a link that is gone is gone'); }
+// typing is never thrown away
+let active = null;
+const document = { get activeElement() { return active; }, getElementById: (id) => panels[id] };
+const field = { tagName: 'TEXTAREA', type: 'textarea' };
+const box = { dataset: {}, contains: (x) => x === field, style: { display: 'none' } };
+if (cardBusy(box)) { bad.push('an untouched card may be drawn again'); }
+active = field;
+if (!cardBusy(box)) { bad.push('a card being typed in must be left alone'); }
+active = null; box.dataset.dirty = '1';
+if (!cardBusy(box)) { bad.push('a card with unsaved text must be left alone'); }
+// the view moves clear of an open card, and only then; the zoom stays
+const panels = { 'node-panel': { style: { display: 'block' }, getBoundingClientRect: () => ({ right: 312, bottom: 700 }) },
+                 'link-panel': { style: { display: 'none' } } };
+let moves = [];
+const network = { body: { container: { getBoundingClientRect: () => ({ left: 0, top: 180 }) } }, canvasToDOM: (q) => q,
+                  getViewPosition: () => ({ x: 0, y: 0 }), getScale: () => 0.5, moveTo: (o) => moves.push(o) };
+keepClear({ x: 900, y: 100 });
+if (moves.length) { bad.push('a node clear of the card needs no move'); }
+keepClear({ x: 100, y: 100 });
+if (moves.length !== 1 || !(moves[0].position.x < 0) || moves[0].scale !== undefined) { bad.push('a covered node: move the view, keep the zoom: ' + JSON.stringify(moves)); }
+""", "card_check.js")
+    need("refreshCards();   // an open card shows what this answer says" in page, "topology.html: a refresh must redraw an open card", p)
+    need("else if (link && link.indexOf('bundle|') !== 0) { keepClear(linkMiddle(link)); }" in page,
+         "topology.html: a click must move the map clear of the card it opens", p)
+    need("legendW = Math.max(legendW, card.offsetWidth + 24);" in page, "topology.html: Fit must leave room for an open card", p)
+    need("var mine = linksByState(" in page, "topology.html: the device card lists problems first", p)
+    need("panel.dataset.dirty = '1';" in page, "topology.html: typing in a card must mark it", p)
+    return p
+
+
+@check("R74", "a big map's first view hides nothing that holds it together, and its site bundles and combined lines say what they are")
+def _():
+    # Constraint 56.
+    page, p = _page_node(("bundleEdge", "combinedEdge", "protocolName", "protocolList"), r"""
+const cutOffWithout = geo.cutOffWithout;
+const l = (from, to, layer) => ({ from: from, to: to, layer: layer, up: true });
+const start = ['lldp', 'bgp', 'ipsec'];
+if (!cutOffWithout([l('dev:1', 'dev:2', 'bgp'), l('dev:2', 'dev:3', 'ospf')], start, 'ospf')) { bad.push('a device held by OSPF only is cut off without it'); }
+if (!cutOffWithout([l('dev:1', 'dev:2', 'lldp'), l('dev:3', 'dev:4', 'lldp'), l('dev:2', 'dev:3', 'ospf')], start, 'ospf')) { bad.push('two halves joined by OSPF only are cut apart without it'); }
+if (cutOffWithout([l('dev:1', 'dev:2', 'bgp'), l('dev:1', 'dev:2', 'ospf')], start, 'ospf')) { bad.push('OSPF that adds no connection stays hidden'); }
+var BUNDLE_FAINT = 0.35, labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, restLabels = {}, combinedMembers = {};
+function themeColor(name) { return name; }
+function lineScale() { return 1; }
+function unknownLink() { return false; }
+function edgeOpacity() { return 1; }
+function siteOf(id) { return id < 'dev:3' ? 'a' : 'b'; }
+const two = [l('dev:1', 'dev:3', 'bgp'), l('dev:2', 'dev:4', 'ipsec')];
+let band = bundleEdge('a|b', two);
+if (band.dashes !== false || !(band.faint < 1) || !(band.color.opacity < 1) || !(band.width >= 4)) { bad.push('a bundle is a wide, faint, solid band'); }
+if (band.mapLabel !== '2 links' || restLabels[band.id] !== '2 links') { bad.push('at rest a bundle says only its count: ' + band.mapLabel); }
+hoveredEdge = band.id;
+if (bundleEdge('a|b', two).mapLabel !== '2 links (1 bgp, 1 ipsec)') { bad.push('pointing at a bundle says what is in it'); }
+// a combined line keeps the default route's arrow, unless two default routes point at each other
+const one = combinedEdge('k', [l('dev:1', 'dev:2', 'lldp'), l('dev:2', 'dev:1', 'default')]);
+if (!one.arrows.to.enabled || one.from !== 'dev:2' || one.to !== 'dev:1') { bad.push('the arrow must point as the default route does'); }
+if (combinedEdge('k', [l('dev:1', 'dev:2', 'default'), l('dev:2', 'dev:1', 'default')]).arrows.to.enabled) { bad.push('two default routes against each other have no arrow'); }
+""", "firstview_check.js")
+    need("if (cutOffWithout(rawData.edges, start, 'ospf')) { start.push('ospf'); }" in page,
+         "topology.html: a big map's first visit must show OSPF when it is needed", p)
+    need("if (!combinePicked()) { setLayerButton(document.getElementById('combine-btn'), true); }" in page,
+         "topology.html: Combine links is on for a big map with no saved choice", p)
+    need("sitePositions(allLinks ? groupUnknown(hideFiltered(allLinks)) : data)" in page and "fetch('/api/topology').then(" in page,
+         "topology.html: By site places must come from every link", p)
+    need("full && siteLinks === null && !readOnlyView()" in page, "topology.html: History and Compare are laid out from what they show", p)
+    need("opacity: alpha * (e.faint || 1)" in page, "topology.html: selecting or searching must keep a bundle faint", p)
+    return p
+
+
+@check("R75", "site and AS titles keep apart, DOS Blue tells the kinds of link apart, and Neon Green keeps one hue")
+def _():
+    # Constraint 57.
+    page, p = _page_node(("siteTitle", "downDashes"), r"""
+const rectsMeet = geo.rectsMeet;
+var SITE_PAD = 34, AS_PAD = 10, SITE_HEAD_MAX = 160, CHAR_W = 0.6;
+function titleSize(t, base) { return base; }
+const nodes = { left: 0, top: 0, right: 400, bottom: 200 };
+// the AS box round the same nodes: its title sits on its top edge
+const asTitle = (left, boxTop) => ({ left: left - AS_PAD + 6, right: left + 120, top: boxTop - AS_PAD - 10, bottom: boxTop - AS_PAD + 10 });
+let t = siteTitle('lab', nodes, [asTitle(0, 0)]);
+if (rectsMeet(t.rect, asTitle(0, 0), 0)) { bad.push('the site title must be clear of the AS title under it'); }
+// an unknown node's AS box reaching above the site's own nodes
+t = siteTitle('lab', nodes, [asTitle(-20, -30), asTitle(200, 0)]);
+if (rectsMeet(t.rect, asTitle(-20, -30), 0) || rectsMeet(t.rect, asTitle(200, 0), 0)) { bad.push('the site title must go above a higher AS title too'); }
+if (siteTitle('lab', nodes, []).head !== 14) { bad.push('with no AS title in the way a site box needs no extra room'); }
+const attrs = { 'data-layout': 'msdos' };
+const document = { documentElement: { getAttribute: (n) => attrs[n] || null } };
+if (!Array.isArray(downDashes())) { bad.push('DOS Blue draws a down link with its own, longer dash'); }
+attrs['data-variant'] = 'green';
+if (downDashes() !== true) { bad.push('Neon Green keeps the usual dash'); }
+""", "titles_check.js")
+    need("var place = siteTitle(title, b, asTitles)" in page and "out.push(siteTitle(site || 'No site', boxes[site], asTitles).rect);" in page,
+         "topology.html: the site title drawn and the one labels keep off must be the same", p)
+    need("dashes: e.up === false ? downDashes()" in page, "topology.html: a down link must take its dashes from downDashes()", p)
+    css = read("topo/static/layout.css")
+    m = re.search(r':root\[data-layout="msdos"\]:not\(\[data-variant="green"\]\) \{(.*?)\}', css, re.S)
+    need(bool(m), "layout.css: DOS Blue needs its own link colours, and Neon Green must not take them", p)
+    if m:
+        got = dict(re.findall(r"--(cyan|blue|green|purple|pink|red):\s*(#[0-9a-fA-F]{6})", m.group(1)))
+        need(len(got) == 6 and len({v.lower() for v in got.values()}) == 6,
+             "layout.css: LLDP, OSPF, default route, eBGP, IPsec and down need six different colours: %s" % got, p)
     return p
 
 
