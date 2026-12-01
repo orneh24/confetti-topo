@@ -3734,6 +3734,88 @@ console.log(JSON.stringify([...new Set(bad)]));
     return p
 
 
+@check("R70", "on a big map: the names asked for stay readable, a search fades the links, an opened bundle can be closed, and Labels Off hides bundle counts")
+def _():
+    # Constraint 52.
+    node = shutil.which("node")
+    if not node:
+        raise Skip("no node: the page's functions were not run")
+    page = read("topo/templates/topology.html")
+
+    def fn(name):
+        m = re.search(r"^function %s\(.*?^}\n" % name, page, re.M | re.S) or re.search(r"^function %s\([^\n]*}\n" % name, page, re.M)
+        return m.group(0) if m else "function %s() { throw new Error('missing: %s'); }\n" % (name, name)
+
+    script = "".join(fn(n) for n in ("edgeOpacity", "unknownLink", "wantedNames", "syncNameTags", "bundleKey",
+                                     "openBundleOf", "closeBundle", "bundleEdge")) + r"""
+const bad = [];
+var UNKNOWN_FADE = 0.4, LINK_AWAY = 0.12, NAME_TAGS_MAX = 60, NAME_READ_PX = 10, HIDDEN_NAME = 'rgba(0,0,0,0)';
+var hoveredNode = null, selected = null, searchText = '', searchHit = {}, selNear = {}, taggedNames = [], nameBackup = {};
+var expandedBundles = {}, labelMode = 'default', dimmed = 0;
+const nodeSite = { 'dev:1': 'a', 'dev:2': 'a', 'dev:3': 'b', 'dev:4': 'b' };
+function siteOf(id) { return nodeSite[id] === undefined ? null : nodeSite[id]; }
+function focusId() { return selected; }
+function devSearchText() { return searchText; }
+function cmpOn() { return false; }
+function bundleOn() { return true; }
+function themeColor() { return '#000'; }
+function lineScale() { return 1; }
+function closeLinkPanel() {}
+function dimMap() { dimmed++; }
+const store = {};
+['dev:1', 'dev:2', 'dev:3', 'dev:4'].forEach((id) => { store[id] = { id: id, label: id, font: { color: 'ink', size: 14, strokeWidth: 4 } }; });
+const nodeSet = { get: (id) => (id === undefined ? Object.values(store) : store[id]), update: (list) => list.forEach((u) => Object.assign(store[u.id], u)) };
+var scale = 0.4;
+const network = { getScale: () => scale, redraw: () => {} };
+// A search fades every link but a match's, also when nothing matches.
+searchText = 'x'; searchHit = { 'dev:1': true };
+if (edgeOpacity('dev:1', 'dev:2') !== 1 || edgeOpacity('dev:3', 'dev:1') !== 1) { bad.push('a search match keeps its links clear'); }
+if (edgeOpacity('dev:2', 'dev:3') !== LINK_AWAY) { bad.push('a search must fade the other links'); }
+searchHit = {};
+if (edgeOpacity('dev:1', 'dev:2') !== LINK_AWAY) { bad.push('a search with no match fades every link'); }
+searchText = '';
+if (edgeOpacity('dev:2', 'dev:3') !== 1) { bad.push('with no search the links are clear'); }
+// Names: selected, pointed at, matches and the selected node's neighbours; drawn by the page only where vis's is too small.
+selected = 'dev:1'; selNear = { 'dev:1': true, 'dev:2': true }; hoveredNode = 'dev:3'; searchHit = { 'dev:4': true };
+const names = wantedNames();
+if (JSON.stringify(names) !== JSON.stringify(['dev:1', 'dev:3', 'dev:4', 'dev:2'])) { bad.push('names wanted: ' + names); }
+syncNameTags();                      // 14 units at 40 % zoom is 5.6 px: too small
+if (taggedNames.length !== 4 || store['dev:2'].font.color !== HIDDEN_NAME) { bad.push('a name too small to read must be drawn by the page'); }
+scale = 1; syncNameTags();           // 14 px: vis's own name is readable again
+if (taggedNames.length !== 0 || store['dev:2'].font.color !== 'ink' || store['dev:2'].font.strokeWidth !== 4) { bad.push('the vis name must come back as it was'); }
+// An opened bundle can be closed again.
+expandedBundles = {};
+const key = bundleKey('b', 'a'), link = { from: 'dev:1', to: 'dev:3', layer: 'bgp' };
+if (openBundleOf(link) !== null) { bad.push('a closed bundle has nothing to close'); }
+expandedBundles[key] = true;
+if (openBundleOf(link) !== key || openBundleOf({ from: 'dev:1', to: 'dev:2' }) !== null) { bad.push('only a link between the two sites belongs to the bundle'); }
+closeBundle(key);
+if (expandedBundles[key] || !dimmed) { bad.push('Close bundle must bundle the links again and redraw'); }
+// Labels Off also hides the bundle count.
+const list = [link, { from: 'dev:2', to: 'dev:4', layer: 'ipsec' }];
+if (bundleEdge(key, list).mapLabel.indexOf('2 links') !== 0) { bad.push('a bundle shows its count'); }
+labelMode = 'off';
+if (bundleEdge(key, list).mapLabel !== '') { bad.push('Labels Off must hide the bundle count'); }
+console.log(JSON.stringify(bad));
+"""
+    tmp = os.path.join(TMP, "bigmap_check.js")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(script)
+    r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return ["the topology page's functions did not run: " + r.stderr.strip()[-300:]]
+    p = json.loads(r.stdout.strip().splitlines()[-1])
+    dim = fn("dimMap")
+    need(0 <= dim.find("findSearchNear()") < dim.find("toVisEdges("), "topology.html: the matches must be known before the links are drawn", p)
+    need("if (searchHit[e.from] || searchHit[e.to]) { return true; }" in page, "topology.html: a match's links are never bundled", p)
+    need("items = tags.concat(items);" in page, "topology.html: the asked-for names must be placed with the link labels", p)
+    need("size = Math.max(NAME_MIN, 2 * Math.ceil(NAME_PX / network.getScale() / 2))" in page,
+         "topology.html: a name tag must stay readable however far the map is zoomed out", p)
+    need("close.onclick = function () { closeBundle(opened); };" in page, "topology.html: the link card needs Close bundle", p)
+    need("label: 'Close bundle: ' + bundleName(k)" in page, "topology.html: the right-click menu needs Close bundle", p)
+    return p
+
+
 # ============================================================ live tier (a real server)
 
 

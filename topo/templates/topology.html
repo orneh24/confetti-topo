@@ -184,6 +184,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <h3 id="lp-title"></h3>
         <div class="sub" id="lp-sub"></div>
         <div id="lp-info"></div>
+        <div id="lp-actions"></div>
         <div id="lp-reports"></div>
         <h4>Note</h4>
         <div id="lp-note"></div>
@@ -435,7 +436,8 @@ function toVisEdges(edges) {
         var kept = edges.filter(function (e) {
             var a = siteOf(e.from), b = siteOf(e.to);
             if (a === null || b === null || a === b || e.up === false || e.from === focus || e.to === focus) { return true; }
-            var key = [encodeURIComponent(a), encodeURIComponent(b)].sort().join('|');
+            if (searchHit[e.from] || searchHit[e.to]) { return true; }   // a search match keeps its own links
+            var key = bundleKey(a, b);
             if (expandedBundles[key]) { return true; }
             (bundles[key] = bundles[key] || []).push(e);
             return false;
@@ -549,8 +551,18 @@ function titleRects(pos) {
 function layoutLabels(ctx) {
     var scale = network.getScale(), pos = network.getPositions(), items = [];
     var key = [wantedSize(10), wantedSize(12), asAreasOn(), layoutMode, treeOn, asHover ? asHover.asn : ''].join() + ';';
-    // The nodes' own boxes, not only their places: a name drawn larger takes more room.
-    var nodes = nodeSet.getIds().map(function (id) { return network.getBoundingBox(id); }).filter(Boolean);
+    // The nodes' own boxes, not only their places: a name drawn larger takes more room. A name vis does not draw (too
+    // small, or drawn by the page as a tag) takes none: that node is only its icon.
+    var tagged = {};
+    taggedNames.forEach(function (id) { tagged[id] = true; });
+    var nodes = nodeSet.getIds().map(function (id) {
+        var n = nodeSet.get(id);
+        if (!pos[id] || n.hidden) { return null; }
+        var drawn = !tagged[id] && ((n.font && n.font.size) || 14) * scale >= 8;   // vis's drawThreshold
+        if (drawn) { return network.getBoundingBox(id); }
+        var r = iconReach(n);
+        return { left: pos[id].x - r, right: pos[id].x + r, top: pos[id].y - r, bottom: pos[id].y + r };
+    }).filter(Boolean);
     nodes.forEach(function (b) { key += [b.left, b.top, b.right, b.bottom].map(Math.round).join(' ') + ';'; });
     edgeSet.get().forEach(function (e) {
         if (!e.mapLabel || !pos[e.from] || !pos[e.to]) { return; }
@@ -563,6 +575,8 @@ function layoutLabels(ctx) {
                      alpha: alpha, colour: e.color && e.color.color });
         key += [e.id, e.mapLabel, size, big, alpha, e.color && e.color.color, e.smooth && e.smooth.roundness].join(' ') + ';';
     });
+    var tags = nameTags(ctx, pos);
+    tags.forEach(function (t) { key += [t.id, t.lines[0], t.size, t.rank].join(' ') + ';'; });
     if (key === drawnLabels.key) { return drawnLabels.list; }
     // Picked links first, then the clearly shown ones: they get the best places.
     items.sort(function (a, b) { return (b.big - a.big) || (b.alpha - a.alpha) || (a.id < b.id ? -1 : 1); });
@@ -584,9 +598,16 @@ function layoutLabels(ctx) {
             });
         });
     });
+    items = tags.concat(items);   // the names asked for are placed before the link labels
     var boxes = placeLabels(items, nodes.concat(titleRects(pos)));
     items.forEach(function (it) {
         it.box = boxes[it.id];
+        if (it.node) {   // a name that could not stay by its icon points back to it
+            var c = pos[it.node];
+            var near = { x: Math.max(it.box.left, Math.min(it.box.right, c.x)), y: Math.max(it.box.top, Math.min(it.box.bottom, c.y)) };
+            it.leader = Math.hypot(c.x - near.x, c.y - near.y) > it.reach + 8 ? { from: near, to: c } : null;
+            return;
+        }
         // A label that had to leave its line gets a thin leader back to the nearest point of that line.
         var a = pos[it.e.from], b = pos[it.e.to], best = null;
         for (var i = 4; i <= 36; i++) {
@@ -599,6 +620,29 @@ function layoutLabels(ctx) {
     });
     drawnLabels = { key: key, list: items };
     return items;
+}
+
+// How far a node's icon reaches from its middle (vis draws an image 2 x size high).
+function iconReach(n) { return n.shape === 'dot' ? (n.size || 8) : (n.size || 14); }
+
+// The names the page draws, as items for placeLabels: below the icon, else above, beside, or a little further out.
+function nameTags(ctx, pos) {
+    return taggedNames.filter(function (id) { return pos[id] && nodeSet.get(id); }).map(function (id, rank) {
+        // No NAME_MAX here: a name that was asked for stays NAME_PX high on screen however far the map is zoomed out.
+        var n = nodeSet.get(id), size = Math.max(NAME_MIN, 2 * Math.ceil(NAME_PX / network.getScale() / 2)), c = pos[id], r = iconReach(n);
+        ctx.font = size + 'px monospace';
+        var it = { id: 'name|' + id, node: id, rank: rank, reach: r, size: size, lines: [String(n.label)], alpha: 1,
+                   colour: null, strong: id === focusId(), spots: [] };
+        it.w = ctx.measureText(it.lines[0]).width + 3 * LABEL_PAD;
+        it.h = size + 4;
+        for (var step = 0; step < 6; step++) {
+            var dy = r + 2 + it.h / 2 + step * it.h, dx = r + 4 + it.w / 2 + step * it.h;
+            it.spots.push({ x: c.x, y: c.y + dy }, { x: c.x, y: c.y - dy }, { x: c.x + dx, y: c.y }, { x: c.x - dx, y: c.y });
+            it.spots.push({ x: c.x + it.w / 2, y: c.y + dy }, { x: c.x - it.w / 2, y: c.y + dy },
+                          { x: c.x + it.w / 2, y: c.y - dy }, { x: c.x - it.w / 2, y: c.y - dy });
+        }
+        return it;
+    });
 }
 
 function drawLinkLabels(ctx) {
@@ -624,6 +668,13 @@ function drawLinkLabels(ctx) {
         }
         ctx.fillStyle = themeColor('--bg');
         ctx.fillRect(b.left, b.top, it.w, it.h);
+        if (it.node) {
+            if (it.strong) { ctx.lineWidth = 1.5; ctx.strokeStyle = themeColor('--text'); ctx.strokeRect(b.left, b.top, it.w, it.h); }
+            ctx.fillStyle = themeColor('--text');
+            ctx.font = it.size + 'px monospace';
+            ctx.fillText(it.lines[0], b.left + 1.5 * LABEL_PAD, b.top + it.h / 2);
+            return;
+        }
         ctx.fillStyle = it.colour || themeColor('--text-dim');   // a mark in the line's colour: which line this label is for
         ctx.fillRect(b.left, b.top, LABEL_PAD - 0.5, it.h);
         ctx.fillStyle = themeColor('--text');
@@ -659,7 +710,7 @@ function bundleEdge(key, list) {
     return {
         id: 'bundle|' + key,
         from: hub(sites[0]), to: hub(sites[1]),
-        label: '', mapLabel: list.length + ' links (' + detail + ')',   // drawn readable at any zoom (drawLinkLabels)
+        label: '', mapLabel: labelMode === 'off' ? '' : list.length + ' links (' + detail + ')',   // drawn by drawLinkLabels
         title: list.length + ' links between ' + (sites[0] || 'No site') + ' and ' + (sites[1] || 'No site') + ' (' + detail + '). Click to show them',
         color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), opacity: edgeOpacity(hub(sites[0]), hub(sites[1])) },
         width: (1 + Math.min(4, Math.log(list.length) / Math.LN2)) * lineScale(),
@@ -907,6 +958,46 @@ function labelSize() {
     if (changed.length) {
         nodeSet.update(changed.map(function (n) { return { id: n.id, font: Object.assign({}, n.font, { size: sizes[n.id] }) }; }));
     }
+    syncNameTags();
+}
+
+// The names the viewer is looking for are readable at any zoom: the selected node, the node pointed at, search matches and
+// the selected node's neighbours (in that order of importance). Where vis would draw such a name too small, or leave it
+// out, the page draws it instead (layoutLabels places it off other names and labels) and vis's own is made invisible.
+var NAME_READ_PX = 10, NAME_TAGS_MAX = 60, HIDDEN_NAME = 'rgba(0,0,0,0)';
+var taggedNames = [];    // node ids whose name the page draws, most important first
+var nameBackup = {};     // node id -> the font colour and halo vis's name had
+function wantedNames() {
+    var out = [], seen = {};
+    function add(id) { if (id && !seen[id] && out.length < NAME_TAGS_MAX) { seen[id] = true; out.push(id); } }
+    var focus = focusId();
+    add(focus);
+    add(hoveredNode);
+    Object.keys(searchHit).sort().forEach(add);
+    if (focus) { Object.keys(selNear).sort().forEach(add); }
+    return out;
+}
+function syncNameTags() {
+    if (!network || !nodeSet) { return; }
+    var scale = network.getScale(), tag = {};
+    taggedNames = cmpOn() ? [] : wantedNames().filter(function (id) {
+        var n = nodeSet.get(id);
+        var small = !!n && !n.hidden && !!n.label && ((n.font && n.font.size) || 14) * scale < NAME_READ_PX;
+        if (small) { tag[id] = true; }
+        return small;
+    });
+    var changed = [];
+    nodeSet.get().forEach(function (n) {
+        var font = n.font || {}, hidden = font.color === HIDDEN_NAME;
+        if (tag[n.id] && !hidden) {
+            nameBackup[n.id] = { color: font.color, strokeWidth: font.strokeWidth || 0 };
+            changed.push({ id: n.id, font: Object.assign({}, font, { color: HIDDEN_NAME, strokeWidth: 0 }) });
+        } else if (!tag[n.id] && hidden && nameBackup[n.id]) {
+            changed.push({ id: n.id, font: Object.assign({}, font, nameBackup[n.id]) });
+        }
+    });
+    if (changed.length) { nodeSet.update(changed); }
+    network.redraw();
 }
 
 // The labels of the selected device's links, and of the link pointed at or picked, are readable at any zoom.
@@ -1127,6 +1218,21 @@ function setBundle(on) {
 function openBundle(key) {
     expandedBundles[key] = true;
     dimMap();   // redraws the links
+}
+function bundleKey(a, b) { return [encodeURIComponent(a), encodeURIComponent(b)].sort().join('|'); }
+function bundleName(key) { return key.split('|').map(function (s) { return decodeURIComponent(s) || 'No site'; }).join(' - '); }
+// The opened bundle a link belongs to, or null: what "Close bundle" in the link card and the right-click menu closes.
+function openBundleOf(e) {
+    if (!e || !bundleOn()) { return null; }
+    var a = siteOf(e.from), b = siteOf(e.to);
+    if (a === null || b === null || a === b) { return null; }
+    var key = bundleKey(a, b);
+    return expandedBundles[key] ? key : null;
+}
+function closeBundle(key) {
+    delete expandedBundles[key];
+    closeLinkPanel();
+    dimMap();
 }
 
 function setLayoutMode(value) {
@@ -1720,7 +1826,8 @@ function load() {
             params.event.preventDefault();
             var id = network.getNodeAt(params.pointer.DOM);
             var oe = params.event.srcEvent || params.event;   // the menu is position: fixed, so it needs window coordinates
-            openContextMenu(id === undefined ? null : id, oe.clientX, oe.clientY);
+            var link = labelAt(params.pointer.canvas) || network.getEdgeAt(params.pointer.DOM);
+            openContextMenu(id === undefined ? null : id, oe.clientX, oe.clientY, link ? String(link) : null);
         });
         network.on('beforeDrawing', drawMapAreas);
         network.on('afterDrawing', drawLinkLabels);
@@ -1728,15 +1835,16 @@ function load() {
         network.on('blurEdge', function () { hoveredEdge = null; updateLldpLabels(); network.redraw(); });
         network.on('dragStart', ctxMenu.close);
         network.on('zoom', function () { ctxMenu.close(); zoomDetail(); labelSize(); });
-        network.on('hoverNode', function (params) { hoveredNode = params.node; paintEdges(); });
-        network.on('blurNode', function () { hoveredNode = null; paintEdges(); });
+        network.on('hoverNode', function (params) { hoveredNode = params.node; paintEdges(); syncNameTags(); });
+        network.on('blurNode', function () { hoveredNode = null; paintEdges(); syncNameTags(); });
         // vis sends no blurNode when the pointer leaves the map from a node (to the toolbar, the Devices list or a card).
-        container.onmouseleave = function () { if (hoveredNode !== null) { hoveredNode = null; paintEdges(); } };
+        container.onmouseleave = function () { if (hoveredNode !== null) { hoveredNode = null; paintEdges(); syncNameTags(); } };
         network.on('click', function (params) {
             ctxMenu.close();
             // A click on a label picks its link, also where the label lies over another line.
             var link = labelAt(params.pointer.canvas) || (params.edges.length ? String(params.edges[0]) : null);
             if (params.nodes.length) { showNodePanel(params.nodes[0]); }
+            else if (link && link.indexOf('name|') === 0) { showNodePanel(link.slice(5)); network.selectNodes([link.slice(5)]); }
             else if (link && link.indexOf('bundle|') === 0) { openBundle(link.slice(7)); }
             else if (link) { showLinkPanel(link); }
             else { closeNodePanel(); closeLinkPanel(); }
@@ -2484,16 +2592,16 @@ function devSearchKey(ev) {
 
 // While the search box has text, devices that do not match fade on the map (the matches stay clear).
 // The devices a match is linked to stay half clear, so the match is seen in its place.
-var searchNear = {};
+var searchNear = {}, searchHit = {};
 function findSearchNear() {
     searchNear = {};
+    searchHit = {};
     var q = devSearchText();
     if (!q || !rawData) { return; }
-    var hit = {};
-    rawData.nodes.forEach(function (n) { if (!n.ghost && !n.members && devMatches(n, q)) { hit[n.id] = true; } });
+    rawData.nodes.forEach(function (n) { if (!n.ghost && !n.members && devMatches(n, q)) { searchHit[n.id] = true; } });
     rawData.edges.forEach(function (e) {
-        if (hit[e.from]) { searchNear[e.to] = true; }
-        if (hit[e.to]) { searchNear[e.from] = true; }
+        if (searchHit[e.from]) { searchNear[e.to] = true; }
+        if (searchHit[e.to]) { searchNear[e.from] = true; }
     });
 }
 function searchOpacity(n) {
@@ -2520,12 +2628,14 @@ function findSelNear() {
 function selOpacity(id) {
     return focusId() && !selNear[id] ? 0.25 : 1;
 }
-var UNKNOWN_FADE = 0.4, hoveredNode = null;
+var UNKNOWN_FADE = 0.4, LINK_AWAY = 0.12, hoveredNode = null;
 function unknownLink(from, to) { return /^(ghost|group):/.test(from) || /^(ghost|group):/.test(to); }
 function edgeOpacity(from, to) {
     var id = focusId();
     if (hoveredNode && (from === hoveredNode || to === hoveredNode)) { return 1; }
-    if (id) { return from === id || to === id ? 1 : 0.12; }
+    if (id) { return from === id || to === id ? 1 : LINK_AWAY; }
+    // While the search box has text, only the links of a matching device stay clear (none does when nothing matches).
+    if (devSearchText()) { return searchHit[from] || searchHit[to] ? 1 : LINK_AWAY; }
     return unknownLink(from, to) && !cmpOn() ? UNKNOWN_FADE : 1;
 }
 
@@ -2540,9 +2650,9 @@ function paintEdges() {
 
 function dimMap() {
     if (!nodeSet || !rawData) { return; }
-    // The links are drawn again first: what a selection or a "bundle" hides or shows depends on them (toVisEdges).
-    if (edgeSet && lastEdges.length) { syncSet(edgeSet, toVisEdges(lastEdges)); }
+    // The links are drawn again first: what a selection, a search or a "bundle" hides or shows depends on them (toVisEdges).
     findSearchNear();
+    if (edgeSet && lastEdges.length) { syncSet(edgeSet, toVisEdges(lastEdges)); }
     findSelNear();
     var byId = {};
     rawData.nodes.forEach(function (n) { byId[n.id] = n; });
@@ -2552,6 +2662,7 @@ function dimMap() {
         return { id: id, opacity: Math.min(base, selOpacity(id)) };
     }));
     paintEdges();
+    syncNameTags();
 }
 
 function markDeviceList() {
@@ -2740,6 +2851,18 @@ function showLinkPanel(edgeId) {
     if (edge.flapping) { addRow(info, 'flapping', 'yes: the session went down and up again several times in the last hour'); }
     addRow(info, 'label', edge.label);
     if (cmpOn() && edge.cmp) { addRow(info, 'compare', edge.cmp + (edge.cmp === 'changed' ? ' (' + edge.cmpWhy + ')' : '')); }
+    var actions = document.getElementById('lp-actions');
+    actions.textContent = '';
+    var opened = openBundleOf(edge);
+    if (opened) {
+        var close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn-small';
+        close.textContent = 'Close bundle';
+        close.title = 'Draw the links of ' + bundleName(opened) + ' as one line again';
+        close.onclick = function () { closeBundle(opened); };
+        actions.appendChild(close);
+    }
     var reports = document.getElementById('lp-reports');
     reports.textContent = '';
     var details = edge.details || [];
@@ -2894,7 +3017,7 @@ function pollFromMenu(deviceId, name) {
     }).catch(function () { toast(name + ': could not reach this server to poll'); });
 }
 
-function openContextMenu(id, x, y) {
+function openContextMenu(id, x, y, linkId) {
     var node = id && rawData ? rawData.nodes.filter(function (n) { return n.id === id; })[0] : null;
     var spec;
     var pollItem = null;
@@ -2915,6 +3038,13 @@ function openContextMenu(id, x, y) {
             { label: 'Make it rain!', action: function () { confettiBlast(null); } },
         ] };
         if (masterNode) { spec.items.push({ label: 'Stop focus', action: clearMaster }); }
+        // Every opened bundle can be closed from here; the one whose link was right-clicked comes first.
+        var under = linkId && openBundleOf(lastEdges.filter(function (e) { return edgeKey(e) === linkId; })[0]);
+        var open = bundleOn() ? Object.keys(expandedBundles).sort() : [];
+        if (under) { open = [under].concat(open.filter(function (k) { return k !== under; })); }
+        spec.items = open.map(function (k) {
+            return { label: 'Close bundle: ' + bundleName(k), action: function () { closeBundle(k); } };
+        }).concat(spec.items);
     } else {
         var isDevice = !node.ghost && node.device_id !== null && node.device_id !== undefined;
         // A device carries its management IP; a peer ghost is labelled with its IP.

@@ -144,6 +144,10 @@ Links between the same two nodes run close side by side, one lane each, whatever
 label: the page puts each one on its own line (a mark in the line's colour), moved along or beside the line so it
 covers no other label, node or area title (`static/mapgeo.js` `laneOffsets`, `laneSmooth`, `placeLabels`).
 
+The names of the selected node, its neighbours, the node pointed at and search matches stay readable at any zoom: where
+vis's name would be too small, the page draws it, placed like a link label. A search also fades the links that do not
+touch a match. An opened site bundle is closed from the link card or the right-click menu.
+
 ### 5.2 Draw each cable (and session) once
 
 When both ends are known devices, both report the same cable, so you get two LLDP rows. Key a

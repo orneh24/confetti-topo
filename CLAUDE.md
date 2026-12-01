@@ -190,7 +190,9 @@ Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and belo
 The **Labels** dropdown (Default / Hover only / Off, `confetti-topo-label-mode`, per browser) sets when link labels show (`edgeLabel`).
 Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label (and those of the selected device's links) is readable at any zoom, wrapped when long (`edgeFont`, `edgeWrap`). The Compare row is hidden until the **Compare...** button in Actions or a `?compare=` link opens it (`showCompareRow`; not saved).
 The toolbar is three groups, Show (layers, unknown nodes) / Look / Actions (Fit, Tidy AS areas, Re-arrange, History, an Export menu); a switched-on toggle is filled. The **Fit** button is `fitMap`; it leaves room for the Devices list and an open legend. The ▾ beside it (`openFitMenu`) zooms to the known devices only or to the nodes of one shown layer's links (the view only, nothing saved). An open node or link card takes the legend's place at full height (`fitNodePanel`). "Tidy AS areas" puts each node with no AS in the free slot nearest the mean x of the nodes it links to. On this full-height page the footer's "Is it DNS..?" / "Make it rain!" are in the map's right-click menu instead. Selecting a device fades every node and link that is not it or one link away (`dimMap`, `selNear`,
-`edgeOpacity`; combined with the search fade, nothing saved).
+`edgeOpacity`; combined with the search fade, nothing saved). While the search box has text, only a match's links stay
+clear. The names of the selected node, its neighbours, the node pointed at and search matches stay readable at any
+zoom, and an opened site bundle can be closed again (link card, right-click menu; constraint 52).
 
 ### Routing table
 
@@ -810,6 +812,13 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     other labels, nodes and area titles, and a click on a label picks its link. With no free place a label takes the least
     covered one. Checked by R69.
 
+52. **What the viewer asks for is readable and can be undone.** The selected node, the node pointed at, search matches and
+    the selected node's neighbours (at most `NAME_TAGS_MAX`) have a name of at least `NAME_READ_PX` on screen: where vis's
+    would be smaller, the page draws it (`syncNameTags`, placed with the link labels, no size cap) and hides vis's, and
+    gives it back after. A search fades every link that is not a match's and never bundles a match's links
+    (`findSearchNear` runs before `toVisEdges`). An opened bundle has Close bundle in the link card and the right-click
+    menu. Labels Off also hides bundle counts. Not in Compare (it sizes its own names). Checked by R70.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -830,7 +839,8 @@ the same-name hint on an unknown LLDP neighbor (R66, constraint 48);
 the dashboard grid's column count and re-sort rules (R67, constraint 49; `R67-sync`: `dashgrid.js` is the same in both repos);
 a degraded AS (R68, constraint 50);
 parallel links and their labels (R69, constraint 51);
-the next constraint (52) takes `R70`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+the names, search, bundle and label rules of a big map (R70, constraint 52);
+the next constraint (53) takes `R71`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

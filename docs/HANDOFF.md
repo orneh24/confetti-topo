@@ -1,5 +1,14 @@
 # confetti-topo — handoff
 
+## Map: big-map fixes (2026-12-01)
+
+Constraint 52, check R70: names asked for stay readable, a search fades links, Close bundle, Labels Off hides bundle
+counts. Tested in Chrome on a 50-device scratch lab (branch routers on BGP, no OSPF): By site, Free, Hierarchical.
+Not tested: History, Compare, PNG export, link hover, Lines Small / Large, device icons off, Modern, Retro 95.
+Still open from the large-map review: too many lines per pair; Hierarchical and Free layouts on big maps; rows of
+overlapping lines in By site; Focus view fit and page scrollbar; a node card can cover the selected device; AS box
+titles over site titles; By site without OSPF can look disconnected; bundle look; link card order; MS-DOS line colours.
+
 ## Map: degraded AS, close parallel links, label placement (2026-12-01)
 
 Constraints 50-51, checks R68-R69. Tested in Chrome on the mock lab and a scratch copy of the dev database: Free,

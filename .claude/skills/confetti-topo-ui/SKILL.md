@@ -57,7 +57,9 @@ CDN.
 - Known devices are drawn as SVG icons by `device_type` (router, switch, firewall, linux, host); ghosts get a "?" icon. A vendor mark and name sit to the right (`VENDOR_MARKS`, `VENDOR_NAMES`, `VENDOR_ALIASES` in topology.html; add a vendor to the ones that apply). The legend's icon row is `fillLegendIcons`.
 - With icons off, ghost nodes are dashed dots; unreachable devices (ping) get a red outline; an edge with `up === false` (BGP/OSPF down, or an LLDP cable with a down port)
   is red and dashed. Links between the same two nodes get one lane each (`withLanes` / `fitLanes`), and the page draws
-  link labels itself (`drawLinkLabels`): set an edge's text in `mapLabel`, never in vis's `label` (constraint 51). Keep
+  link labels itself (`drawLinkLabels`): set an edge's text in `mapLabel`, never in vis's `label` (constraint 51). It also
+  draws the names of selected, neighbouring, pointed-at and searched nodes when vis's are too small (`syncNameTags`,
+  constraint 52). Keep
   the legend in step with any new style.
 - Empty state: a plain message and `network.destroy()`.
 
