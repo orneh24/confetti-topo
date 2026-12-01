@@ -3816,6 +3816,68 @@ console.log(JSON.stringify(bad));
     return p
 
 
+@check("R71", "Combine links merges only healthy links of one pair; a down or flapping link keeps its own line, also in a site bundle")
+def _():
+    # Constraint 53.
+    node = shutil.which("node")
+    if not node:
+        raise Skip("no node: the page's functions were not run")
+    page = read("topo/templates/topology.html")
+
+    def fn(name):
+        m = re.search(r"^function %s\(.*?^}\n" % name, page, re.M | re.S) or re.search(r"^function %s\([^\n]*}\n" % name, page, re.M)
+        return m.group(0) if m else "function %s() { throw new Error('missing: %s'); }\n" % (name, name)
+
+    geo = os.path.join(ROOT, "topo", "static", "mapgeo.js")
+    script = "const { combineLinks } = require(%s);\n" % json.dumps(geo)
+    script += "".join(fn(n) for n in ("combineOn", "protocolName", "protocolList", "combinedEdge")) + r"""
+const bad = [];
+function e(id, from, to, layer, more) { return Object.assign({ id: id, from: from, to: to, layer: layer, up: true }, more || {}); }
+const links = [e('a', 'dev:1', 'dev:2', 'lldp', { up: null }), e('b', 'dev:2', 'dev:1', 'bgp', { bgp_type: 'ibgp' }),
+               e('c', 'dev:1', 'dev:2', 'ospf', { up: false }), e('d', 'dev:1', 'dev:2', 'bgp', { flapping: true }),
+               e('f', 'dev:1', 'dev:2', 'connected'), e('g', 'dev:1', 'dev:2', 'connected'),
+               e('h', 'dev:1', 'dev:3', 'ospf'), e('i', 'dev:1', 'dev:3', 'ipsec', { up: false })];
+const out = combineLinks(links), groups = Object.values(out.groups);
+const ids = (list) => list.map((x) => x.id).sort().join();
+if (groups.length !== 1 || ids(groups[0]) !== 'a,b,f,g') { bad.push('one line for the healthy links of a pair, whichever way round: ' + JSON.stringify(groups.map(ids))); }
+if (ids(out.kept) !== 'c,d,h,i') { bad.push('down, flapping and single links keep their own line: ' + ids(out.kept)); }
+var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, combinedMembers = {}, compare = false, on = 'active';
+function cmpOn() { return compare; }
+const document = { getElementById: () => ({ className: on }) };
+function themeColor(name) { return name; }
+function lineScale() { return 1; }
+function unknownLink() { return false; }
+function edgeOpacity() { return 1; }
+if (!combineOn()) { bad.push('the switched-on button combines'); }
+compare = true;
+if (combineOn()) { bad.push('Compare never combines'); }
+compare = false; on = '';
+if (combineOn()) { bad.push('the switched-off button must not combine'); }
+let line = combinedEdge('k', groups[0]);
+if (line.color.color !== '--text-dim' || line.dashes !== false) { bad.push('a combined line is solid and neutral, never the look of a down or flapping link'); }
+if (lldpLabels['combined|k'] !== 'LLDP, iBGP, subnet x2' || line.mapLabel !== '') { bad.push('the protocols show on hover only: ' + lldpLabels['combined|k']); }
+hoveredEdge = 'combined|k';
+if (combinedEdge('k', groups[0]).mapLabel !== 'LLDP, iBGP, subnet x2') { bad.push('pointing at the line must show the protocols'); }
+labelMode = 'off';
+if (combinedEdge('k', groups[0]).mapLabel !== '' || lldpLabels['combined|k'] !== undefined) { bad.push('Labels Off hides the protocols'); }
+console.log(JSON.stringify(bad));
+"""
+    tmp = os.path.join(TMP, "combine_check.js")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(script)
+    r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return ["the combine functions did not run: " + r.stderr.strip()[-300:]]
+    p = json.loads(r.stdout.strip().splitlines()[-1])
+    need("e.up === false || e.flapping || e.from === focus" in page, "topology.html: a site bundle must not take in a down or flapping link", p)
+    draw = fn("toVisEdges")
+    need("if (combineOn()) {" in draw and "var combined = combineLinks(edges);" in draw and "edges = combined.kept;" in draw,
+         "topology.html: the links left after bundling are combined, and only the kept ones are drawn singly", p)
+    need('id="combine-btn" aria-pressed="false"' in page, "topology.html: Combine links is a toolbar button, off by default", p)
+    need("showCombinedPanel(link)" in page, "topology.html: a click on a combined line must list its links", p)
+    return p
+
+
 # ============================================================ live tier (a real server)
 
 

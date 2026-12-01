@@ -128,7 +128,7 @@ function sharedCandidates(owners, pos, box) {
 // Parallel links. Each link between the same two nodes gets its own lane, gap px from the next, centred on the straight
 // line. links: [{id, from, to, layer}]. Returns {id: offset}, signed for the link's own from -> to direction, so a link
 // stored the other way round still gets its own lane. A single link, or the middle one, is 0 (straight).
-var LANE_ORDER = ['lldp', 'bgp', 'ospf', 'ipsec', 'default', 'connected'];
+var LANE_ORDER = ['combined', 'lldp', 'bgp', 'ospf', 'ipsec', 'default', 'connected'];
 function laneOffsets(links, gap) {
     var pairs = {}, out = {};
     function key(e) { return LANE_ORDER.indexOf(e.layer) + ' ' + e.id; }
@@ -144,6 +144,25 @@ function laneOffsets(links, gap) {
         });
     });
     return out;
+}
+
+// "Combine links" (constraint 53): the healthy links between the same two nodes, whichever way round they are stored.
+// A link that is down or flapping is never combined. Returns {kept: links drawn on their own, groups: {pair: [links]}};
+// a pair with only one healthy link keeps it as it is.
+function combineLinks(edges) {
+    var groups = {}, kept = [];
+    function pair(e) {
+        return (e.from < e.to ? [e.from, e.to] : [e.to, e.from]).map(encodeURIComponent).join('|');
+    }
+    edges.forEach(function (e) {
+        if (e.up === false || e.flapping) { kept.push(e); return; }
+        var k = pair(e);
+        (groups[k] = groups[k] || []).push(e);
+    });
+    Object.keys(groups).forEach(function (k) {
+        if (groups[k].length < 2) { kept.push(groups[k][0]); delete groups[k]; }
+    });
+    return { kept: kept, groups: groups };
 }
 
 // vis puts the control point of a curvedCW / curvedCCW link at (r + 1) / 2 of its length, turned r * 90 degrees from the
@@ -200,5 +219,5 @@ function placeLabels(items, obstacles) {
 if (typeof module !== 'undefined') {
     module.exports = { unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
-                       curvePoint: curvePoint, placeLabels: placeLabels };
+                       curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks };
 }

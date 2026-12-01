@@ -1,11 +1,16 @@
 # confetti-topo — handoff
 
+## Map: Combine links (2026-12-01)
+
+Constraint 53, check R71. Same scratch lab, all layers on: By site 221 lines -> 114 bundled (up to 6 per pair -> 2);
+Free and Hierarchical 271 -> 134. Not tested: History, PNG export, Lines Small / Large, Modern, Retro 95.
+
 ## Map: big-map fixes (2026-12-01)
 
 Constraint 52, check R70: names asked for stay readable, a search fades links, Close bundle, Labels Off hides bundle
 counts. Tested in Chrome on a 50-device scratch lab (branch routers on BGP, no OSPF): By site, Free, Hierarchical.
 Not tested: History, Compare, PNG export, link hover, Lines Small / Large, device icons off, Modern, Retro 95.
-Still open from the large-map review: too many lines per pair; Hierarchical and Free layouts on big maps; rows of
+Still open from the large-map review: Hierarchical and Free layouts on big maps; rows of
 overlapping lines in By site; Focus view fit and page scrollbar; a node card can cover the selected device; AS box
 titles over site titles; By site without OSPF can look disconnected; bundle look; link card order; MS-DOS line colours.
 

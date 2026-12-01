@@ -148,6 +148,9 @@ The names of the selected node, its neighbours, the node pointed at and search m
 vis's name would be too small, the page draws it, placed like a link label. A search also fades the links that do not
 touch a match. An opened site bundle is closed from the link card or the right-click menu.
 
+**Combine links** (a toolbar button, off by default) draws one line for the healthy links between the same two nodes.
+Down and flapping links keep their own lines. Point at the line for the protocols; click it for each link.
+
 ### 5.2 Draw each cable (and session) once
 
 When both ends are known devices, both report the same cable, so you get two LLDP rows. Key a

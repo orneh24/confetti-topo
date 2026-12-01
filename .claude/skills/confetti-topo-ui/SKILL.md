@@ -59,7 +59,7 @@ CDN.
   is red and dashed. Links between the same two nodes get one lane each (`withLanes` / `fitLanes`), and the page draws
   link labels itself (`drawLinkLabels`): set an edge's text in `mapLabel`, never in vis's `label` (constraint 51). It also
   draws the names of selected, neighbouring, pointed-at and searched nodes when vis's are too small (`syncNameTags`,
-  constraint 52). Keep
+  constraint 52). "Combine links" never takes in a down or flapping link (constraint 53). Keep
   the legend in step with any new style.
 - Empty state: a plain message and `network.destroy()`.
 

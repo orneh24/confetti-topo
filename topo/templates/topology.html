@@ -116,6 +116,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     <button class="active" id="icons-btn" aria-pressed="true" onclick="toggleIcons(this)" title="Draw devices as icons with a vendor mark. Off: plain boxes for every device">Device icons</button>
     <button class="active" id="vendor-btn" aria-pressed="true" onclick="toggleVendor(this)" title="Show the vendor mark and name beside each device icon">Vendor icons</button>
     <button class="active" id="as-btn" aria-pressed="true" onclick="toggleAsAreas(this)" title="Draw a box around the routers of each BGP AS (needs BGP shown)">AS areas</button>
+    <button id="combine-btn" aria-pressed="false" onclick="toggleCombine(this)" title="One line for the healthy links between the same two nodes. Point at it for the protocols, click it for the links. A link that is down or flapping keeps its own line. Only this browser remembers it">Combine links</button>
     <button id="changed-btn" aria-pressed="false" onclick="toggleChanged(this)" title="Glow around devices that had a change event in the last 24 hours">Changed 24h</button>
     <label class="hist-label" title="How thick the connector lines are drawn. Only this browser remembers it">Lines
         <select id="width-sel" onchange="setLineWidth(this.value)"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
@@ -186,7 +187,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div id="lp-info"></div>
         <div id="lp-actions"></div>
         <div id="lp-reports"></div>
-        <h4>Note</h4>
+        <h4 id="lp-note-head">Note</h4>
         <div id="lp-note"></div>
     </div>
     <div class="filter-marker" id="filter-marker" role="status">
@@ -221,6 +222,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="row"><span class="ln" style="border-color:var(--pink);border-top-width:3px"></span>IPsec VPN tunnel</div>
         <div class="row"><span class="ln" style="border-color:var(--green)"></span>Default route: arrow points at the next hop's device</div>
         <div class="row"><span class="ln" style="border-color:var(--orange)"></span>Connected: devices with an address in the same subnet (3 or more meet at a small subnet dot)</div>
+        <div class="row"><span class="ln" style="border-color:var(--text-dim);border-top-width:3px"></span>Combine links: several links between the same two nodes with no problem reported. Point at it for the protocols, click it for each link</div>
         <div class="row"><span class="ln" style="border-color:var(--yellow);border-top-style:dotted"></span>BGP session that is flapping (went down and up again several times in the last hour)</div>
         <div class="row"><span class="ln" style="border-color:var(--red);border-top-style:dashed"></span>BGP/OSPF session that is not Established / FULL, an IPsec tunnel that is down, or a cable or subnet port that is down</div>
         <div class="row"><span class="ln" style="border-color:var(--cyan);border-top-width:2px;opacity:0.4"></span>Faded thin line (any colour): a link to an unknown node. Pointing at or selecting a node shows its links in full</div>
@@ -435,7 +437,7 @@ function toVisEdges(edges) {
         var focus = focusId();
         var kept = edges.filter(function (e) {
             var a = siteOf(e.from), b = siteOf(e.to);
-            if (a === null || b === null || a === b || e.up === false || e.from === focus || e.to === focus) { return true; }
+            if (a === null || b === null || a === b || e.up === false || e.flapping || e.from === focus || e.to === focus) { return true; }
             if (searchHit[e.from] || searchHit[e.to]) { return true; }   // a search match keeps its own links
             var key = bundleKey(a, b);
             if (expandedBundles[key]) { return true; }
@@ -446,7 +448,15 @@ function toVisEdges(edges) {
         edges = kept;
     }
     var bundleEdges = Object.keys(bundles).map(function (key) { return bundleEdge(key, bundles[key]); });
-    return withLanes(bundleEdges.concat(edges.map(function (e) {
+    // "Combine links": what is left between two nodes and has no problem becomes one line (combinedEdge).
+    combinedMembers = {};
+    var combinedEdges = [];
+    if (combineOn()) {
+        var combined = combineLinks(edges);
+        edges = combined.kept;
+        combinedEdges = Object.keys(combined.groups).map(function (key) { return combinedEdge(key, combined.groups[key]); });
+    }
+    return withLanes(bundleEdges.concat(combinedEdges, edges.map(function (e) {
         var ebgp = e.bgp_type === 'ebgp';   // a session between two ASes: purple and thick; iBGP stays yellow and thin
         var colour = e.up === false ? themeColor('--red') : (e.flapping ? themeColor('--yellow') : (ebgp ? themeColor('--purple') : (LAYER_COLOR[e.layer] || themeColor('--gray'))));
         var width = (e.up === false ? 2 : (e.flapping || ebgp || e.layer === 'ipsec' ? 3 : 1)) * lineScale();
@@ -715,6 +725,48 @@ function bundleEdge(key, list) {
         color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), opacity: edgeOpacity(hub(sites[0]), hub(sites[1])) },
         width: (1 + Math.min(4, Math.log(list.length) / Math.LN2)) * lineScale(),
         dashes: [8, 5], smooth: false, arrows: { to: { enabled: false } },
+    };
+}
+
+// "Combine links" (constraint 53): one solid line in a neutral colour for the healthy links between two nodes. It does not
+// say they are up (a cable, subnet or default route reports no such state), only that no problem is reported. Its label,
+// the protocols, shows while it is pointed at or picked; a click lists the links (showCombinedPanel).
+var COMBINE_KEY = 'confetti-topo-combine-links';
+var combinedMembers = {};   // combined line id -> the links in it
+function combineOn() { return !cmpOn() && document.getElementById('combine-btn').className === 'active'; }
+function toggleCombine(btn) {
+    setLayerButton(btn, btn.className !== 'active');
+    try { localStorage.setItem(COMBINE_KEY, btn.className === 'active' ? '1' : '0'); } catch (e) { /* not remembered */ }
+    closeLinkPanel();
+    dimMap();   // redraws the links
+}
+function protocolName(e) {
+    if (e.layer === 'bgp') { return e.bgp_type === 'ebgp' ? 'eBGP' : (e.bgp_type === 'ibgp' ? 'iBGP' : 'BGP'); }
+    return { lldp: 'LLDP', ospf: 'OSPF', ipsec: 'IPsec', default: 'default route', connected: 'subnet' }[e.layer] || e.layer;
+}
+// "LLDP, iBGP, OSPF x2, subnet": each protocol once, in the order of the layer buttons.
+function protocolList(list) {
+    var order = ['lldp', 'bgp', 'ospf', 'ipsec', 'default', 'connected'], count = {}, names = [];
+    list.slice().sort(function (a, b) { return order.indexOf(a.layer) - order.indexOf(b.layer); }).forEach(function (e) {
+        var name = protocolName(e);
+        if (!count[name]) { names.push(name); }
+        count[name] = (count[name] || 0) + 1;
+    });
+    return names.map(function (n) { return count[n] > 1 ? n + ' x' + count[n] : n; }).join(', ');
+}
+function combinedEdge(key, list) {
+    var id = 'combined|' + key, first = list[0], text = protocolList(list);
+    combinedMembers[id] = list;
+    if (labelMode !== 'off') { lldpLabels[id] = text; } else { delete lldpLabels[id]; }
+    var width = 2.5 * lineScale();
+    if (unknownLink(first.from, first.to)) { width = Math.max(0.5, width * 0.75); }
+    return {
+        id: id, from: first.from, to: first.to, layer: 'combined',
+        label: '', mapLabel: labelMode !== 'off' && (id === hoveredEdge || id === selectedLink) ? text : '',
+        color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), hover: themeColor('--text'),
+                 opacity: edgeOpacity(first.from, first.to) },
+        length: first.to.indexOf('group:') === 0 ? 170 : (first.to.indexOf('ghost:') === 0 ? 230 : undefined),
+        width: width, dashes: false, smooth: false, arrows: { to: { enabled: false } },
     };
 }
 
@@ -1845,6 +1897,7 @@ function load() {
             var link = labelAt(params.pointer.canvas) || (params.edges.length ? String(params.edges[0]) : null);
             if (params.nodes.length) { showNodePanel(params.nodes[0]); }
             else if (link && link.indexOf('name|') === 0) { showNodePanel(link.slice(5)); network.selectNodes([link.slice(5)]); }
+            else if (link && link.indexOf('combined|') === 0) { showCombinedPanel(link); }
             else if (link && link.indexOf('bundle|') === 0) { openBundle(link.slice(7)); }
             else if (link) { showLinkPanel(link); }
             else { closeNodePanel(); closeLinkPanel(); }
@@ -2828,6 +2881,63 @@ var LINK_FIELDS = {
     connected: [['subnet', 'subnet'], ['interface', 'interface'], ['ip', 'address'], ['state', 'interface state']],
 };
 
+// What a combined line says per link: only a session or tunnel is "up"; the others report no such state.
+var COMBINED_STATE = { lldp: 'cable seen', bgp: 'up', ospf: 'up', ipsec: 'up', default: 'route', connected: 'same subnet' };
+
+function showCombinedPanel(edgeId) {
+    var list = combinedMembers[edgeId];
+    if (!list) { return; }
+    closeNodePanel();
+    selectedLink = edgeId;
+    var label = {};
+    rawData.nodes.forEach(function (n) { label[n.id] = n.label; });
+    var from = list[0].from, to = list[0].to;
+    document.getElementById('lp-title').textContent = 'Combined links';
+    document.getElementById('lp-sub').textContent = (label[from] || from) + '  <->  ' + (label[to] || to);
+    var info = document.getElementById('lp-info');
+    info.textContent = '';
+    addRow(info, 'links', list.length + ' (' + protocolList(list) + ')');
+    addRow(info, 'status', 'no problem reported on these links');
+    var apart = lastEdges.filter(function (e) {
+        return (e.up === false || e.flapping) && ((e.from === from && e.to === to) || (e.from === to && e.to === from));
+    });
+    if (apart.length) { addRow(info, 'not here', apart.length + ' down or flapping, drawn on their own'); }
+    var actions = document.getElementById('lp-actions');
+    actions.textContent = '';
+    closeBundleButton(actions, list[0]);
+    var reports = document.getElementById('lp-reports');
+    reports.textContent = '';
+    list.forEach(function (e) {
+        var cell = addRow(reports, protocolName(e), '');
+        var open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'linklike';
+        open.textContent = e.label || 'details';
+        open.title = 'Details and note of this link';
+        open.onclick = function () { showLinkPanel(edgeKey(e)); updateLldpLabels(); };
+        cell.appendChild(open);
+        cell.appendChild(document.createTextNode(' (' + (COMBINED_STATE[e.layer] || '') + ')'));
+    });
+    // A note belongs to one link: it is on that link's own card.
+    document.getElementById('lp-note-head').style.display = 'none';
+    document.getElementById('lp-note').textContent = '';
+    document.getElementById('link-panel').style.display = 'block';
+    fitNodePanel();
+}
+
+// "Close bundle" on a link card, when the link belongs to a bundle clicked open.
+function closeBundleButton(actions, edge) {
+    var opened = openBundleOf(edge);
+    if (!opened) { return; }
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn-small';
+    close.textContent = 'Close bundle';
+    close.title = 'Draw the links of ' + bundleName(opened) + ' as one line again';
+    close.onclick = function () { closeBundle(opened); };
+    actions.appendChild(close);
+}
+
 function showLinkPanel(edgeId) {
     var edge = rawData && rawData.edges.filter(function (e) { return edgeKey(e) === edgeId; })[0];
     if (!edge) { return; }
@@ -2853,16 +2963,8 @@ function showLinkPanel(edgeId) {
     if (cmpOn() && edge.cmp) { addRow(info, 'compare', edge.cmp + (edge.cmp === 'changed' ? ' (' + edge.cmpWhy + ')' : '')); }
     var actions = document.getElementById('lp-actions');
     actions.textContent = '';
-    var opened = openBundleOf(edge);
-    if (opened) {
-        var close = document.createElement('button');
-        close.type = 'button';
-        close.className = 'btn-small';
-        close.textContent = 'Close bundle';
-        close.title = 'Draw the links of ' + bundleName(opened) + ' as one line again';
-        close.onclick = function () { closeBundle(opened); };
-        actions.appendChild(close);
-    }
+    closeBundleButton(actions, edge);
+    document.getElementById('lp-note-head').style.display = '';
     var reports = document.getElementById('lp-reports');
     reports.textContent = '';
     var details = edge.details || [];
@@ -3039,7 +3141,7 @@ function openContextMenu(id, x, y, linkId) {
         ] };
         if (masterNode) { spec.items.push({ label: 'Stop focus', action: clearMaster }); }
         // Every opened bundle can be closed from here; the one whose link was right-clicked comes first.
-        var under = linkId && openBundleOf(lastEdges.filter(function (e) { return edgeKey(e) === linkId; })[0]);
+        var under = linkId && openBundleOf((combinedMembers[linkId] || lastEdges.filter(function (e) { return edgeKey(e) === linkId; }))[0]);
         var open = bundleOn() ? Object.keys(expandedBundles).sort() : [];
         if (under) { open = [under].concat(open.filter(function (k) { return k !== under; })); }
         spec.items = open.map(function (k) {
@@ -3122,6 +3224,7 @@ try {
 try { setLayerButton(document.getElementById('icons-btn'), localStorage.getItem(ICONS_ON_KEY) !== '0'); } catch (e) { /* shown */ }
 try { setLayerButton(document.getElementById('unknown-btn'), localStorage.getItem(UNKNOWN_KEY) !== '1'); } catch (e) { /* shown */ }
 try { setLayerButton(document.getElementById('changed-btn'), localStorage.getItem(CHANGED_KEY) === '1'); } catch (e) { /* off */ }
+try { setLayerButton(document.getElementById('combine-btn'), localStorage.getItem(COMBINE_KEY) === '1'); } catch (e) { /* off */ }
 updateFilterMarker();
 load();
 loadChanged();

@@ -185,7 +185,9 @@ right of its site's last row, or on a row below when that would run into another
 its lowest device, midway between them when it spans sites (`placeSubnets`), and the page draws a solid box per site under the AS
 areas (`drawSiteAreas`). On a
 map with more than `BIG_MAP` (20) devices, a browser with no saved choice starts with only LLDP + BGP shown (no FILTERED marker,
-`layersBig`) and, with no saved places, in By site. A pair of nodes with one link draws it straight; parallel links curve into their lanes.
+`layersBig`) and, with no saved places, in By site. A pair of nodes with one link draws it straight; parallel links curve into their lanes. The **Combine links** button draws the
+healthy links of a pair as one line (`combineLinks` in `static/mapgeo.js`, constraint 53; the layer colours, state labels and
+default-route arrow of those links are then on the line's card only).
 Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and below 60 % zoom the vendor mark is dropped (`zoomDetail`).
 The **Labels** dropdown (Default / Hover only / Off, `confetti-topo-label-mode`, per browser) sets when link labels show (`edgeLabel`).
 Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label (and those of the selected device's links) is readable at any zoom, wrapped when long (`edgeFont`, `edgeWrap`). The Compare row is hidden until the **Compare...** button in Actions or a `?compare=` link opens it (`showCompareRow`; not saved).
@@ -819,6 +821,12 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     (`findSearchNear` runs before `toVisEdges`). An opened bundle has Close bundle in the link card and the right-click
     menu. Labels Off also hides bundle counts. Not in Compare (it sizes its own names). Checked by R70.
 
+53. **A combined line never hides a problem.** "Combine links" (off by default, `confetti-topo-combine-links`, per browser)
+    draws one line for the links between the same two nodes that have no problem. A link that is down or flapping keeps
+    its own line, also in a site bundle. The combined line is solid and neutral and never says its links are up (a cable,
+    subnet or default route reports no such state). Its protocols show on hover or selection (not with Labels Off), a
+    click lists each link with a way to its own card (notes stay per link), and Compare never combines. Checked by R71.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -840,7 +848,8 @@ the dashboard grid's column count and re-sort rules (R67, constraint 49; `R67-sy
 a degraded AS (R68, constraint 50);
 parallel links and their labels (R69, constraint 51);
 the names, search, bundle and label rules of a big map (R70, constraint 52);
-the next constraint (53) takes `R71`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+Combine links (R71, constraint 53);
+the next constraint (54) takes `R72`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by
