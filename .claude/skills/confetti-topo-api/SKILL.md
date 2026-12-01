@@ -86,7 +86,8 @@ The page `/changes?from=<ms>&to=<ms>` shows only the events in that time (browse
 
 **Topology:** `GET /api/topology?layer=lldp|bgp|ospf|ipsec|default|connected[,..]` (`topology.LAYERS`; vis.js `{nodes, edges}`; each edge has `details`, one report per end that saw it; no `layer` = all six),
 `PUT` / `DELETE /api/topology/positions` (saved node places; nodes carry `x`/`y` when saved, and the response
-also has `positions` {node_id: {x, y}}, including the page-only `group:dev:<id>`),
+also has `positions` {node_id: {x, y}}, including the page-only `group:dev:<id>`, and `as_status`
+{AS: {ebgp, down, devices, devices_down, state `ok`/`degraded`/`down`}}, constraint 50),
 `GET /api/adjacencies[?device_id=]`, `GET /api/lldp-neighbors[?device_id=]`. The last two return the
 **effective** `peer_device_id` / `remote_device_id` (`/api/lldp-neighbors` also has `matched_by`: null, `chassis` or `name`).
 

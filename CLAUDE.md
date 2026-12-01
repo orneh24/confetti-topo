@@ -130,11 +130,16 @@ outside the box around the known devices, to the freest place inside that box ne
 `sharedCandidates` in `static/mapgeo.js`, constraint 45). Unknown nodes whose links all go to one
 known device are drawn as one "N unknown" node (`group:dev:<id>`, made up by the page, so only `positions`
 knows it); double-click expands it. An LLDP link shows its port names only on hover or when selected, and so does a
-default-route or subnet link; a second link of the same kind between the same two nodes bends further out. Below the
+default-route or subnet link; links between the same two nodes run close side by side, one lane each, and the page draws the link labels itself,
+each along its own line with a mark in the line's colour, kept off other labels, nodes and area titles (constraint 51). Below the
 Devices list, an Unknown list names each unknown node and the device(s) that see it (browser only, nothing stored).
 BGP/OSPF labels always show. A BGP session is typed by the AS at its two ends (`adjacencies.local_as` is the router's own
 AS, from `show bgp summary`): `bgp_type` `ibgp` = thin yellow line, `ebgp` = thick purple line, and the **AS areas** toggle
-draws a box labelled with the AS behind its nodes (`nodes[].asn`). Where boxes of two AS would meet, an AS is drawn as several
+draws a box labelled with the AS behind its nodes (`nodes[].asn`). An AS with an eBGP session down is **degraded**
+(`as_status` in `GET /api/topology`, `{AS: {ebgp, down, devices, devices_down, state}}`, `state` `ok` / `degraded` / `down` = eBGP down
+and every known device of the AS does not answer ping): its box has a solid orange (`degraded`) or red (`down`) edge and the
+title reads `AS <n> - degraded` / `- down`; what is down is added only while the box is pointed at, and the BGP AS row of a
+node card always says it (constraint 50; not in Compare). Where boxes of two AS would meet, an AS is drawn as several
 boxes with the same label (`asAreas` in `static/mapgeo.js`; no node moves, constraint 44). `/topology?device=<id>` selects and centres on that device once (the Recent changes page links there).
 Right-click **Focus on device** makes one device the master: a tree layout from it, one row per hop over the shown links
 (`treePositions` in topology.html). It is per browser (`confetti-topo-master`), and the tree is never saved to `node_positions`
@@ -180,7 +185,7 @@ right of its site's last row, or on a row below when that would run into another
 its lowest device, midway between them when it spans sites (`placeSubnets`), and the page draws a solid box per site under the AS
 areas (`drawSiteAreas`). On a
 map with more than `BIG_MAP` (20) devices, a browser with no saved choice starts with only LLDP + BGP shown (no FILTERED marker,
-`layersBig`) and, with no saved places, in By site. A pair of nodes with one link draws it straight; parallel links still curve.
+`layersBig`) and, with no saved places, in By site. A pair of nodes with one link draws it straight; parallel links curve into their lanes.
 Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and below 60 % zoom the vendor mark is dropped (`zoomDetail`).
 The **Labels** dropdown (Default / Hover only / Off, `confetti-topo-label-mode`, per browser) sets when link labels show (`edgeLabel`).
 Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label (and those of the selected device's links) is readable at any zoom, wrapped when long (`edgeFont`, `edgeWrap`). The Compare row is hidden until the **Compare...** button in Actions or a `?compare=` link opens it (`showCompareRow`; not saved).
@@ -793,6 +798,18 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     ends that (`takeOver`), so a size the viewer set is never sorted away. Row pins apply only at the column count they were made for
     (`state.cols`). Old saved layouts keep working. The file is the same in confetti-traffic. Checked by R67 and R67-sync.
 
+50. **A degraded AS comes only from its own eBGP sessions, at query time.** `as_status` counts each drawn eBGP session (unknown
+    peers too) for both of its AS, down if either end says so; iBGP, OSPF and flapping do not count. It is the same whatever
+    layers are shown (a hidden BGP layer adds no link or node), and it is never stored on its own. It is red (`down`) only
+    with an eBGP session down and every known device of the AS not answering ping (not checked is not down; unknown peers
+    alone are never red); devices down alone mark nothing. Checked by R68.
+
+51. **Parallel links keep close, and labels keep off each other.** Links between the same two nodes get one lane each,
+    `LANE_GAP` apart whatever their length (`mapgeo.js` `laneOffsets` / `laneSmooth`, refitted when nodes move; never a
+    fixed vis roundness, which grows with the length). vis draws no link label: the page places them (`placeLabels`) off
+    other labels, nodes and area titles, and a click on a label picks its link. With no free place a label takes the least
+    covered one. Checked by R69.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -811,7 +828,9 @@ the map name (R64, constraint 46);
 Shuffle layout picks (R65, constraint 47);
 the same-name hint on an unknown LLDP neighbor (R66, constraint 48);
 the dashboard grid's column count and re-sort rules (R67, constraint 49; `R67-sync`: `dashgrid.js` is the same in both repos);
-the next constraint (50) takes `R68`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+a degraded AS (R68, constraint 50);
+parallel links and their labels (R69, constraint 51);
+the next constraint (52) takes `R70`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

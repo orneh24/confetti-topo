@@ -1,5 +1,11 @@
 # confetti-topo — handoff
 
+## Map: degraded AS, close parallel links, label placement (2026-12-01)
+
+Constraints 50-51, checks R68-R69. Tested in Chrome on the mock lab and a scratch copy of the dev database: Free,
+Hierarchical and By site (Classic page layout). Not tested: History, PNG export, Retro 95 and MS-DOS. Not handled: lines
+can cross names and labels; node names and box titles can overlap each other.
+
 ## Map: readability, all three layouts, Name on map (2026-11-27)
 
 Readability pass, then Free, Hierarchical and By site tested in Chrome. Mock labs: one site and several sites, all three

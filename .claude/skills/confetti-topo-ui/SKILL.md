@@ -43,10 +43,11 @@ CDN.
 ## The topology page
 - Test every change on all layout types, Free, Hierarchical and By site: the "Working style" rule in CLAUDE.md. By site only on a mock database, never `topo/topo.db`.
 - Layers are `topology.LAYERS` on the server and the `button[data-layer]` row on the page. A new layer needs: button,
-  `LAYER_COLOR`, `BEND`, legend row, `LINK_KIND`, `LINK_FIELDS`, the big-map default, and `matchEdges` in `compare.js` if
+  `LAYER_COLOR`, `LANE_ORDER` in `static/mapgeo.js`, legend row, `LINK_KIND`, `LINK_FIELDS`, the big-map default, and `matchEdges` in `compare.js` if
   its label holds a state. A new colour goes in every theme block and both colour layouts (R60). Compare logic is
   `static/compare.js` (R59); nothing is saved while Compare or History is shown.
-- Geometry that a check should run (AS area boxes, where a far shared unknown node goes) is in `static/mapgeo.js` (R62, R63).
+- Geometry that a check should run (AS area boxes, where a far shared unknown node goes, link lanes, label places) is in
+  `static/mapgeo.js` (R62, R63, R69).
   Anything that moves a node writes the shared saved places: its trigger must be false after the move.
 - Fit: `fitMap(ids)`; the ▾ menu is `openFitMenu`.
 - vis.js draws on a canvas, so it needs literal colour strings. Read them with `themeColor('--blue')` each time
@@ -55,8 +56,9 @@ CDN.
   the rest). Creating a new `vis.Network` resets layout and zoom. Edge ids are stable: `from|to|layer|label` (`edgeKey()`); clicking a link opens a card built from the edge's `details`.
 - Known devices are drawn as SVG icons by `device_type` (router, switch, firewall, linux, host); ghosts get a "?" icon. A vendor mark and name sit to the right (`VENDOR_MARKS`, `VENDOR_NAMES`, `VENDOR_ALIASES` in topology.html; add a vendor to the ones that apply). The legend's icon row is `fillLegendIcons`.
 - With icons off, ghost nodes are dashed dots; unreachable devices (ping) get a red outline; an edge with `up === false` (BGP/OSPF down, or an LLDP cable with a down port)
-  is red and dashed. BGP and OSPF edges bend opposite ways (`curvedCW`, roundness ±0.25) so lines between the
-  same two devices do not sit on top of each other. Keep the legend in step with any new style.
+  is red and dashed. Links between the same two nodes get one lane each (`withLanes` / `fitLanes`), and the page draws
+  link labels itself (`drawLinkLabels`): set an edge's text in `mapLabel`, never in vis's `label` (constraint 51). Keep
+  the legend in step with any new style.
 - Empty state: a plain message and `network.destroy()`.
 
 ## Keep the siblings in step

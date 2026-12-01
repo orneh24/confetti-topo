@@ -3581,6 +3581,159 @@ def _():
     return [] if _lf_bytes(mine) == _lf_bytes(theirs) else ["%s differs from %s" % (mine, theirs)]
 
 
+@check("R68", "a degraded AS: only eBGP sessions count, the answer is the same whatever layers are shown, a session is down if either end says so, nothing is stored")
+def _():
+    # Constraint 50.
+    p = []
+    m, conn = fresh_db()
+    from app import topology
+    a, b, c = (add_device(conn, "192.0.2.%d" % n, name) for n, name in ((1, "a"), (2, "b"), (3, "c")))
+
+    def adj(dev, ip, local_as, remote_as, peer=None, state="Established", proto="bgp"):
+        conn.execute("INSERT INTO adjacencies (device_id, proto, peer_ip, peer_device_id, remote_as, local_as, state, "
+                     "last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, '2026-01-01 00:00:00')",
+                     (dev, proto, ip, peer, remote_as, local_as, state))
+    adj(a, "192.0.2.2", 65001, 65002, b)
+    adj(b, "192.0.2.1", 65002, 65001, a)
+    adj(a, "198.51.100.1", 65001, 64999)           # eBGP to an unknown peer
+    adj(b, "192.0.2.3", 65002, 65002, c)           # iBGP
+    adj(c, "192.0.2.2", 65002, 65002, b)
+    adj(a, "198.51.100.9", None, None, state="DOWN", proto="ospf")
+    conn.commit()
+
+    def health(layer=None):
+        return topology.build(conn, layer)["as_status"]
+
+    def put(state, where, *args):
+        conn.execute("UPDATE adjacencies SET state = ? WHERE " + where, (state,) + args)
+        conn.commit()
+
+    def h(ebgp, down=0, state="ok", devices=0, devices_down=0):
+        return {"ebgp": ebgp, "down": down, "state": state, "devices": devices, "devices_down": devices_down}
+
+    def ok(n, devices):
+        return h(n, devices=devices)
+    healthy = {"65001": ok(2, 1), "65002": ok(1, 2), "64999": ok(1, 0)}
+
+    def reach(value, *ids):
+        for i in ids:
+            conn.execute("UPDATE devices SET reachable = ? WHERE id = ?", (value, i))
+        conn.commit()
+    need(health() == healthy, "all up: %r" % health(), p)
+    put("Idle", "device_id = ? AND proto = 'bgp' AND remote_as = 65002", c)
+    need(health()["65002"] == ok(1, 2), "an iBGP session that is down must not degrade the AS: %r" % health(), p)
+    put("Idle", "device_id = ? AND peer_device_id = ?", b, a)   # one end only
+    want = {"65001": h(2, 1, "degraded", 1), "65002": h(1, 1, "degraded", 2), "64999": ok(1, 0)}
+    before = conn.total_changes
+    for layer in (None, "bgp", "lldp", "ospf", "none"):
+        need(health(layer) == want, "layer %r: %r" % (layer, health(layer)), p)
+    need(conn.total_changes == before, "building the map wrote to the database", p)
+    hidden = topology.build(conn, "lldp")
+    need(not hidden["edges"] and not [n for n in hidden["nodes"] if n["ghost"]],
+         "with BGP hidden the AS health must add no link and no unknown node", p)
+    # The other end alone, then flapping alone.
+    put("Established", "proto = 'bgp'")
+    put("Idle", "device_id = ? AND peer_device_id = ?", a, b)
+    need(health() == want, "only the lower id's row down: %r" % health(), p)
+    put("Established", "proto = 'bgp'")
+    conn.execute("UPDATE adjacencies SET flapping = 1 WHERE proto = 'bgp'")
+    conn.commit()
+    need(health() == healthy, "flapping must not degrade an AS: %r" % health(), p)
+    # Red: eBGP down and every known device of the AS does not answer ping (NULL = not checked is not down).
+    reach(0, b, c)
+    need(health()["65002"] == h(1, 0, "ok", 2, 2), "devices down with eBGP up must draw nothing: %r" % health(), p)
+    put("Idle", "device_id = ? AND peer_device_id = ?", a, b)
+    need(health()["65002"] == h(1, 1, "down", 2, 2), "all devices down and eBGP down is red: %r" % health(), p)
+    need(health("lldp")["65002"]["state"] == "down", "red must not depend on the layers shown", p)
+    need(health()["65001"]["state"] == "degraded", "an AS whose device was not checked is not red: %r" % health(), p)
+    reach(1, c)
+    need(health()["65002"] == h(1, 1, "degraded", 2, 1), "one device still up is orange: %r" % health(), p)
+    reach(None, c)
+    need(health()["65002"]["state"] == "degraded", "a device not checked is not down: %r" % health(), p)
+    put("Idle", "peer_ip = ?", "198.51.100.1")
+    need(health()["64999"] == h(1, 1, "degraded"), "an AS of unknown peers only is never red: %r" % health(), p)
+    page = read("topo/templates/topology.html")
+    need("asStatus = (!comparing && data.as_status) || {};" in page, "topology.html: no AS mark while comparing", p)
+    need("ctx.strokeStyle = themeColor(bad ? asColour(bad)" in page and "ctx.fillStyle = themeColor(bad ? asColour(bad)" in page
+         and "return h.state === 'down' ? '--red' : '--orange';" in page
+         and page.count("asRow(info, node.asn)") == 2,
+         "topology.html: the AS box and the node card must show a degraded AS orange and a down AS red", p)
+    need("title.text + (bad && part === asHover ? ' ' + asHealthWhy(bad) : '')" in page,
+         "topology.html: an AS box must give the reason only while it is pointed at", p)
+    conn.close()
+    return p
+
+
+@check("R69", "parallel links run close together, one lane each at any length, and link labels are placed so they cover no other label or node")
+def _():
+    # Constraint 51.
+    node = shutil.which("node")
+    if not node:
+        raise Skip("no node: static/mapgeo.js was not run")
+    script = "const geo = require(%s);\n" % json.dumps(os.path.abspath("topo/static/mapgeo.js")) + r"""
+const bad = [];
+const GAP = 18;
+const layers = ['lldp', 'bgp', 'ospf', 'ipsec', 'default', 'connected', 'lldp'];
+// Seven links between the same two nodes, some stored the other way round.
+const links = layers.map((l, i) => ({ id: 'e' + i, layer: l, from: i % 3 ? 'dev:1' : 'dev:2', to: i % 3 ? 'dev:2' : 'dev:1' }));
+const lanes = geo.laneOffsets(links, GAP);
+const side = (e) => (e.from === 'dev:1' ? 1 : -1) * lanes[e.id];     // seen from one end of the pair
+const got = links.map(side).sort((a, b) => a - b);
+if (JSON.stringify(got) !== JSON.stringify([-3, -2, -1, 0, 1, 2, 3].map((n) => n * GAP))) { bad.push('lanes of seven links: ' + got); }
+const shuffled = geo.laneOffsets(links.slice().reverse(), GAP);
+if (links.some((e) => shuffled[e.id] !== lanes[e.id])) { bad.push('a lane must not depend on the order the links arrive in'); }
+if (geo.laneOffsets([links[0]], GAP)[links[0].id] !== 0 || geo.laneSmooth(0, 300) !== false) { bad.push('one link must be straight'); }
+// The curve vis draws (its own formula, written out here) has its middle where the lane says, at any length and direction.
+function visMiddle(a, b, s) {
+  const dx = b.x - a.x, C = a.y - b.y, R = Math.hypot(dx, C), g = s.roundness, cw = s.type === 'curvedCW';
+  const e = (Math.atan2(C, dx) + ((cw ? g : -g) * 0.5 + 0.5) * Math.PI) % (2 * Math.PI), d = (g * 0.5 + 0.5) * R;
+  const via = { x: a.x + d * Math.sin(e), y: a.y + d * Math.cos(e) };
+  return { x: 0.25 * a.x + 0.5 * via.x + 0.25 * b.x, y: 0.25 * a.y + 0.5 * via.y + 0.25 * b.y };
+}
+for (const [bx, by] of [[200, 0], [900, 0], [0, 500], [-300, -400], [2500, 100]]) {
+  const a = { x: 0, y: 0 }, b = { x: bx, y: by }, len = Math.hypot(bx, by);
+  for (const off of [GAP, -GAP, 3 * GAP, -3 * GAP]) {
+    const s = geo.laneSmooth(off, len), m = visMiddle(a, b, s), mine = geo.curvePoint(a, b, s, 0.5);
+    const away = (m.x * by - m.y * bx) / len;      // signed distance from the straight line
+    const want = Math.min(Math.abs(off), 0.32 * len) * Math.sign(off);
+    if (Math.abs(away - want) > 1) { bad.push('length ' + Math.round(len) + ', lane ' + off + ': vis draws it ' + away.toFixed(1)); }
+    if (Math.hypot(mine.x - m.x, mine.y - m.y) > 0.01) { bad.push('curvePoint differs from the curve vis draws'); }
+  }
+}
+// Labels: seven 150 x 14 labels that all want the same point, beside a node. None may cover another or the node.
+const spots = [{ x: 0, y: 0 }];
+for (let k = 1; k < 12; k++) { spots.push({ x: 0, y: -k * 16 }, { x: 0, y: k * 16 }); }
+const nodeBox = { left: -20, right: 20, top: -20, bottom: 20 };
+const placed = geo.placeLabels([0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: 'l' + i, w: 150, h: 14, spots: spots })), [nodeBox]);
+const boxes = Object.keys(placed).map((k) => placed[k]);
+const over = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+if (boxes.length !== 7) { bad.push('a label was not placed'); }
+boxes.forEach((a, i) => {
+  if (over(a, nodeBox)) { bad.push('a label covers a node'); }
+  boxes.slice(i + 1).forEach((b) => { if (over(a, b)) { bad.push('two labels cover each other'); } });
+});
+// With no free spot the least covered one is taken, and the label is still there.
+const full = geo.placeLabels([{ id: 'x', w: 10, h: 10, spots: [{ x: 0, y: 0 }, { x: 22, y: 0 }] }], [nodeBox]);
+if (!full.x || full.x.left !== 17) { bad.push('no free spot: the least covered one must be taken'); }
+console.log(JSON.stringify([...new Set(bad)]));
+"""
+    tmp = os.path.join(TMP, "lanes_check.js")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(script)
+    r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return ["static/mapgeo.js did not run: " + r.stderr.strip()[:300]]
+    p = json.loads(r.stdout.strip().splitlines()[-1])
+    page = read("topo/templates/topology.html")
+    need("return withLanes(bundleEdges.concat(" in page, "topology.html: the links must get their lanes", p)
+    need("setTimeout(fitLanes, 0)" in page, "topology.html: the lanes must be fitted again when nodes move", p)
+    need("network.on('afterDrawing', drawLinkLabels)" in page and "label: '',                  // the page draws" in page,
+         "topology.html: the page, not vis, must draw the link labels", p)
+    need("placeLabels(items, nodes.concat(titleRects(pos)))" in page, "topology.html: labels must keep off nodes and area titles", p)
+    need("labelAt(params.pointer.canvas)" in page, "topology.html: a click on a label must pick its link", p)
+    return p
+
+
 # ============================================================ live tier (a real server)
 
 

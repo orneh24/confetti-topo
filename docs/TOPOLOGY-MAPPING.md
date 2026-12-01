@@ -114,6 +114,12 @@ interface is unknown, not down). The page shows it in a card when you click a li
   the label is then `"bgp AS65002 Established"`). A router's own AS is its `local_as`; a router with none yet
   takes the `remote_as` another router names for it (`topology.bgp_as_numbers`). A node carries it as `asn`;
   a ghost BGP peer gets the `remote_as` of the row that points at it.
+- Degraded AS (`as_status`, `topology._as_health`): per AS, `ebgp` = drawn eBGP sessions with that AS at one end
+  (unknown peers included), `down` = those not up; `devices` / `devices_down` = known devices of the AS and those not
+  answering ping. `state` = `ok` (no eBGP down) / `degraded` (orange) / `down` (red: eBGP down and all its devices down;
+  not checked is not down, an AS with no known device is never red). Query time only,
+  the same whatever `layer` asks for; flapping, iBGP and OSPF do not count. The page draws an orange or red AS box titled with the
+  state, adds the reason while the box is pointed at, and shows it on the node card; not in Compare, and not for a snapshot taken without it.
 
 ### 5.1 Ghost nodes
 
@@ -133,6 +139,10 @@ page draws them as one `group:dev:<id>` node ("N unknown", one "N links" edge). 
 graph; its place is stored under that id and returned in `positions`. Double-click opens the group; the
 router's menu has "Group unknown nodes". A ghost linked to two routers (a shared peer IP) is never grouped.
 An LLDP link's label (the port pair) is drawn only on hover or when the link is selected.
+
+Links between the same two nodes run close side by side, one lane each, whatever their length. vis draws no link
+label: the page puts each one on its own line (a mark in the line's colour), moved along or beside the line so it
+covers no other label, node or area title (`static/mapgeo.js` `laneOffsets`, `laneSmooth`, `placeLabels`).
 
 ### 5.2 Draw each cable (and session) once
 

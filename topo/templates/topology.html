@@ -214,6 +214,8 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="row"><span class="ln" style="border-color:var(--yellow);border-top-width:1px"></span>iBGP session (same AS at both ends): AS and state</div>
         <div class="row"><span class="ln" style="border-color:var(--purple)"></span>eBGP session (different AS): both AS numbers and state</div>
         <div class="row"><span class="sw" style="background:var(--bg-muted);border:1px dashed var(--text-dim)"></span>AS area: the routers of one BGP AS</div>
+        <div class="row"><span class="sw" style="background:var(--bg-muted);border:2px solid var(--orange)"></span>Degraded AS: at least one of its eBGP sessions is down (point at the box for the count)</div>
+        <div class="row"><span class="sw" style="background:var(--bg-muted);border:2px solid var(--red)"></span>AS down: an eBGP session is down and none of its devices answers ping</div>
         <div class="row"><span class="ln" style="border-color:var(--blue)"></span>OSPF adjacency and its state</div>
         <div class="row"><span class="ln" style="border-color:var(--pink);border-top-width:3px"></span>IPsec VPN tunnel</div>
         <div class="row"><span class="ln" style="border-color:var(--green)"></span>Default route: arrow points at the next hop's device</div>
@@ -394,7 +396,7 @@ function edgeLabel(e) {
 function updateLldpLabels() {
     if (!edgeSet || labelMode === 'off') { return; }
     edgeSet.update(Object.keys(lldpLabels).filter(function (id) { return edgeSet.get(id); }).map(function (id) {
-        return { id: id, label: (id === hoveredEdge || id === selectedLink) ? lldpLabels[id] : '' };
+        return { id: id, mapLabel: (id === hoveredEdge || id === selectedLink) ? lldpLabels[id] : '' };
     }));
 }
 
@@ -425,8 +427,6 @@ function setLineWidth(value) {
 function toVisEdges(edges) {
     var LAYER_COLOR = { lldp: themeColor('--cyan'), bgp: themeColor('--yellow'), ospf: themeColor('--blue'),
                         ipsec: themeColor('--pink'), default: themeColor('--green'), connected: themeColor('--orange') };
-    var BEND = { lldp: 0, bgp: 0.25, ospf: -0.25, ipsec: 0.65, default: 0.45, connected: -0.45 };
-    var twins = {};   // from|to|layer -> how many such links came before: each next one bends further out
     // By site with "Bundle site links": the links between two sites become one line each (a session that is down, a link of
     // the selected device and a bundle clicked open stay as they are). One link between two sites is not worth a bundle.
     var bundles = {};
@@ -443,14 +443,8 @@ function toVisEdges(edges) {
         Object.keys(bundles).forEach(function (key) { if (bundles[key].length < 2) { kept = kept.concat(bundles[key]); delete bundles[key]; } });
         edges = kept;
     }
-    // A pair of nodes with only one link between them gets a straight line; curves are only for keeping parallel links apart.
-    var perPair = {};
-    function pairKey(e) { return e.from < e.to ? e.from + '|' + e.to : e.to + '|' + e.from; }
-    edges.forEach(function (e) { perPair[pairKey(e)] = (perPair[pairKey(e)] || 0) + 1; });
     var bundleEdges = Object.keys(bundles).map(function (key) { return bundleEdge(key, bundles[key]); });
-    return bundleEdges.concat(edges.map(function (e) {
-        var twin = (twins[e.from + '|' + e.to + '|' + e.layer] = (twins[e.from + '|' + e.to + '|' + e.layer] || 0) + 1) - 1;
-        var bend = BEND[e.layer] || 0;
+    return withLanes(bundleEdges.concat(edges.map(function (e) {
         var ebgp = e.bgp_type === 'ebgp';   // a session between two ASes: purple and thick; iBGP stays yellow and thin
         var colour = e.up === false ? themeColor('--red') : (e.flapping ? themeColor('--yellow') : (ebgp ? themeColor('--purple') : (LAYER_COLOR[e.layer] || themeColor('--gray'))));
         var width = (e.up === false ? 2 : (e.flapping || ebgp || e.layer === 'ipsec' ? 3 : 1)) * lineScale();
@@ -461,7 +455,9 @@ function toVisEdges(edges) {
             id: edgeKey(e),
             from: e.from,
             to: e.to,
-            label: edgeLabel(e),
+            layer: e.layer,
+            label: '',                  // the page draws link labels itself (drawLinkLabels), so they can keep apart
+            mapLabel: edgeLabel(e),
             // A BGP/OSPF session that is not Established/FULL is drawn red and dashed.
             // A BGP session that keeps going down and up (flapping) is thick, yellow and dotted.
             color: {
@@ -477,15 +473,170 @@ function toVisEdges(edges) {
             arrows: { to: { enabled: e.layer === 'default' } },   // a default route points at its next hop
             dashes: e.up === false ? true : (e.flapping ? [2, 5] : false),
             width: width,
-            // Lines between the same two devices would sit on top of each other: bend BGP one way, OSPF the other, and a
-            // second link of the same kind between the same two (two cables, a default route per VRF) further out.
-            smooth: perPair[pairKey(e)] === 1 ? false : { type: 'curvedCW', roundness: bend + twin * (bend < 0 ? -0.25 : 0.25) },
-            font: edgeFont(edgeKey(e), e.from, e.to),
-            widthConstraint: edgeWrap(edgeKey(e), e.from, e.to),
         };
         if (cmpOn()) { compareEdgeLook(item, e); }
         return item;
-    }));
+    })));
+}
+
+// Links between the same two devices run close side by side, one lane each (static/mapgeo.js). How round a lane has to be
+// depends on the link's length, so it is worked out again whenever nodes move (fitLanes, after a draw).
+var LANE_GAP = 18, LANE_GUESS = 220;   // map units; the guess is the length before vis has placed the nodes
+function laneFit(item, pos) {
+    var a = pos[item.from], b = pos[item.to];
+    return laneSmooth(item.lane, a && b ? Math.hypot(b.x - a.x, b.y - a.y) : LANE_GUESS);
+}
+function withLanes(items) {
+    var lanes = laneOffsets(items, LANE_GAP + 4 * Math.max(0, lineScale() - 1));
+    var pos = network ? network.getPositions() : {};
+    items.forEach(function (it) { it.lane = lanes[it.id]; it.smooth = laneFit(it, pos); });
+    return items;
+}
+var lanesAsked = false;
+function fitLanes() {
+    lanesAsked = false;
+    if (!network || !edgeSet) { return; }
+    var pos = network.getPositions(), changed = [];
+    edgeSet.get().forEach(function (e) {
+        var s = laneFit(e, pos), was = e.smooth;
+        if (!!s !== !!was || (s && (s.type !== was.type || Math.abs(s.roundness - was.roundness) > 0.004))) {
+            changed.push({ id: e.id, smooth: s });
+        }
+    });
+    if (changed.length) { edgeSet.update(changed); }
+}
+
+// Link labels are drawn by the page: each keeps to its own line and off the other labels, the nodes and the area titles
+// (placeLabels, static/mapgeo.js). The places are kept until a text, a size or a node changes.
+var LABEL_FACE = 'px arial', LABEL_PAD = 3, LABEL_MIN_PX = 7;
+var drawnLabels = { key: null, list: [] };
+
+// A long label of a picked link wraps, so it does not cover the nodes at the ends of a short link.
+function wrapText(ctx, text, max) {
+    var lines = [];
+    String(text).split(' ').forEach(function (word) {
+        var last = lines.length - 1;
+        if (last >= 0 && (!max || ctx.measureText(lines[last] + ' ' + word).width <= max)) { lines[last] += ' ' + word; } else { lines.push(word); }
+    });
+    return lines;
+}
+
+// The titles of the AS and site boxes, as boxes a label keeps off.
+function titleRects(pos) {
+    var out = [];
+    function add(left, top, text, size) { out.push({ left: left, right: left + CHAR_W * size * text.length + 8, top: top, bottom: top + size + 6 }); }
+    if (cmpGrouped) { return out; }
+    if (asAreasOn()) {
+        drawnAsAreas().forEach(function (part) {
+            var t = asTitle(part);
+            add(part.box.left - AS_PAD + 6, part.box.top - AS_PAD - t.size / 2 - 3, t.text, t.size);
+        });
+    }
+    if (layoutMode === 'site' && !treeOn) {
+        var boxes = {};
+        Object.keys(nodeSite).forEach(function (id) {
+            if (!pos[id]) { return; }
+            boxes[nodeSite[id]] = boxes[nodeSite[id]] ? unionRect(boxes[nodeSite[id]], asRect(pos[id])) : asRect(pos[id]);
+        });
+        Object.keys(boxes).forEach(function (site) {
+            var title = site || 'No site', b = boxes[site];
+            add(b.left - SITE_PAD + 8, b.top - SITE_PAD + 6, title, titleSize(title, 16, b.right - b.left + 2 * SITE_PAD - 20));
+        });
+    }
+    return out;
+}
+
+function layoutLabels(ctx) {
+    var scale = network.getScale(), pos = network.getPositions(), items = [];
+    var key = [wantedSize(10), wantedSize(12), asAreasOn(), layoutMode, treeOn, asHover ? asHover.asn : ''].join() + ';';
+    // The nodes' own boxes, not only their places: a name drawn larger takes more room.
+    var nodes = nodeSet.getIds().map(function (id) { return network.getBoundingBox(id); }).filter(Boolean);
+    nodes.forEach(function (b) { key += [b.left, b.top, b.right, b.bottom].map(Math.round).join(' ') + ';'; });
+    edgeSet.get().forEach(function (e) {
+        if (!e.mapLabel || !pos[e.from] || !pos[e.to]) { return; }
+        var bundle = String(e.id).indexOf('bundle|') === 0;
+        var big = !bundle && bigLabel(e.id, e.from, e.to);
+        var size = bundle ? wantedSize(12) : (big ? wantedSize(10) : 10);
+        if (size * scale < LABEL_MIN_PX) { return; }   // too small to read: left out, as vis did
+        var alpha = e.color && e.color.opacity !== undefined ? e.color.opacity : 1;
+        items.push({ id: String(e.id), e: e, size: size, big: big, max: bundle || big ? 9 * size : 0,
+                     alpha: alpha, colour: e.color && e.color.color });
+        key += [e.id, e.mapLabel, size, big, alpha, e.color && e.color.color, e.smooth && e.smooth.roundness].join(' ') + ';';
+    });
+    if (key === drawnLabels.key) { return drawnLabels.list; }
+    // Picked links first, then the clearly shown ones: they get the best places.
+    items.sort(function (a, b) { return (b.big - a.big) || (b.alpha - a.alpha) || (a.id < b.id ? -1 : 1); });
+    items.forEach(function (it) {
+        ctx.font = it.size + LABEL_FACE;
+        it.lines = wrapText(ctx, it.e.mapLabel, it.max);
+        it.w = Math.max.apply(null, it.lines.map(function (l) { return ctx.measureText(l).width; })) + 2 * LABEL_PAD + LABEL_PAD;
+        it.h = it.lines.length * (it.size + 2) + 2;
+        var a = pos[it.e.from], b = pos[it.e.to];
+        it.spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78].map(function (t) { return curvePoint(a, b, it.e.smooth, t); });
+        // Then just above or below the line, further each time.
+        [1, 2, 3, 4, 5, 6, 7, 8].forEach(function (step) {
+            [0.5, 0.35, 0.65, 0.2, 0.8].forEach(function (t) {
+                var p = curvePoint(a, b, it.e.smooth, t);
+                [-1, 1].forEach(function (side) {
+                    it.spots.push({ x: p.x, y: p.y + side * step * it.h });
+                    it.spots.push({ x: p.x + side * (it.w / 2 + 4 + (step - 1) * it.h), y: p.y });
+                });
+            });
+        });
+    });
+    var boxes = placeLabels(items, nodes.concat(titleRects(pos)));
+    items.forEach(function (it) {
+        it.box = boxes[it.id];
+        // A label that had to leave its line gets a thin leader back to the nearest point of that line.
+        var a = pos[it.e.from], b = pos[it.e.to], best = null;
+        for (var i = 4; i <= 36; i++) {
+            var q = curvePoint(a, b, it.e.smooth, i / 40);
+            var to = { x: Math.max(it.box.left, Math.min(it.box.right, q.x)), y: Math.max(it.box.top, Math.min(it.box.bottom, q.y)) };
+            var gap = Math.hypot(q.x - to.x, q.y - to.y);
+            if (!best || gap < best.gap) { best = { gap: gap, from: to, to: q }; }
+        }
+        it.leader = best && best.gap > 4 ? best : null;
+    });
+    drawnLabels = { key: key, list: items };
+    return items;
+}
+
+function drawLinkLabels(ctx) {
+    if (!network || !edgeSet || !nodeSet) { return; }
+    // Nodes may have moved since the lanes were fitted (a drag, the layout settling): fit them again after this draw.
+    if (!lanesAsked) { lanesAsked = true; setTimeout(fitLanes, 0); }
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    // The most important label was placed first and is drawn last, on top.
+    layoutLabels(ctx).slice().reverse().forEach(function (it) {
+        var b = it.box;
+        ctx.globalAlpha = it.alpha;
+        if (it.leader) {
+            ctx.beginPath();
+            ctx.moveTo(it.leader.from.x, it.leader.from.y);
+            ctx.lineTo(it.leader.to.x, it.leader.to.y);
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 2]);
+            ctx.strokeStyle = it.colour || themeColor('--text-dim');
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+        ctx.fillStyle = themeColor('--bg');
+        ctx.fillRect(b.left, b.top, it.w, it.h);
+        ctx.fillStyle = it.colour || themeColor('--text-dim');   // a mark in the line's colour: which line this label is for
+        ctx.fillRect(b.left, b.top, LABEL_PAD - 0.5, it.h);
+        ctx.fillStyle = themeColor('--text');
+        ctx.font = it.size + LABEL_FACE;
+        it.lines.forEach(function (line, i) { ctx.fillText(line, b.left + 2 * LABEL_PAD, b.top + 2 + (i + 0.5) * (it.size + 2) - 1); });
+    });
+    ctx.restore();
+}
+
+// The link whose label is at a point of the map, or null.
+function labelAt(p) {
+    var hit = drawnLabels.list.filter(function (it) { return inBox(it.box, p); })[0];
+    return hit ? hit.id : null;
 }
 
 // A device's site ('' = none), or null for anything that is not a device (unknown nodes, groups, subnets).
@@ -508,16 +659,13 @@ function bundleEdge(key, list) {
     return {
         id: 'bundle|' + key,
         from: hub(sites[0]), to: hub(sites[1]),
-        label: list.length + ' links (' + detail + ')',
+        label: '', mapLabel: list.length + ' links (' + detail + ')',   // drawn readable at any zoom (drawLinkLabels)
         title: list.length + ' links between ' + (sites[0] || 'No site') + ' and ' + (sites[1] || 'No site') + ' (' + detail + '). Click to show them',
         color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), opacity: edgeOpacity(hub(sites[0]), hub(sites[1])) },
         width: (1 + Math.min(4, Math.log(list.length) / Math.LN2)) * lineScale(),
         dashes: [8, 5], smooth: false, arrows: { to: { enabled: false } },
-        font: bundleFont(), widthConstraint: bundleWrap(),   // the count is readable at any zoom
     };
 }
-function bundleFont() { return { color: themeColor('--text'), size: wantedSize(12), strokeWidth: 0, background: themeColor('--bg') }; }
-function bundleWrap() { return { maximum: 9 * wantedSize(12) }; }
 
 // Replace a DataSet's contents in place: update what is still there, drop
 // what is gone. Rebuilding the network instead reset the layout and zoom on
@@ -560,22 +708,11 @@ function startSettling(pinIds) {
 // (static/mapgeo.js), so a second run leaves it there.
 var UNKNOWN_NEAR = 400, UNKNOWN_RING = 130, UNKNOWN_CLEAR = 12, UNKNOWN_OUT = 250;
 
-// Points along an edge. A BGP/OSPF link is curved to one side or the other, so both sides are sampled.
+// Points along an edge, on the lane it is drawn in.
 function edgeSamples(e, pos) {
     var a = pos[e.from], b = pos[e.to], out = [];
     if (!a || !b) { return out; }
-    var r = Math.abs((e.smooth && e.smooth.roundness) || 0), dx = b.x - a.x, dy = b.y - a.y;
-    for (var i = 1; i < 14; i++) {
-        var t = i / 14;
-        out.push({ x: a.x + dx * t, y: a.y + dy * t });
-        if (r) {
-            [1, -1].forEach(function (side) {
-                var vx = (a.x + b.x) / 2 + side * r * dy, vy = (a.y + b.y) / 2 - side * r * dx;
-                out.push({ x: (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * vx + t * t * b.x,
-                           y: (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * vy + t * t * b.y });
-            });
-        }
-    }
+    for (var i = 1; i < 14; i++) { out.push(curvePoint(a, b, e.smooth, i / 14)); }
     return out;
 }
 
@@ -770,33 +907,13 @@ function labelSize() {
     if (changed.length) {
         nodeSet.update(changed.map(function (n) { return { id: n.id, font: Object.assign({}, n.font, { size: sizes[n.id] }) }; }));
     }
-    sizeEdgeLabels();
 }
 
-// The labels of the selected device's links, and of the link pointed at or picked, are readable at any zoom. A long one
-// wraps onto two lines, so it does not cover the nodes at the ends of a short link.
+// The labels of the selected device's links, and of the link pointed at or picked, are readable at any zoom.
 function bigLabel(id, from, to) {
     var focus = focusId();
     return id === hoveredEdge || id === selectedLink || !!(focus && (from === focus || to === focus));
 }
-function edgeFont(id, from, to) {
-    return { color: themeColor('--text'), size: bigLabel(id, from, to) ? wantedSize(10) : 10, strokeWidth: 0, background: themeColor('--bg') };
-}
-function edgeWrap(id, from, to) { return bigLabel(id, from, to) ? { maximum: 9 * wantedSize(10) } : false; }
-
-function sizeEdgeLabels() {
-    if (!edgeSet) { return; }
-    var changed = [];
-    edgeSet.get().forEach(function (e) {
-        var bundle = String(e.id).indexOf('bundle|') === 0;
-        var font = bundle ? bundleFont() : edgeFont(e.id, e.from, e.to);
-        if (!e.font || e.font.size !== font.size) {
-            changed.push({ id: e.id, font: font, widthConstraint: bundle ? bundleWrap() : edgeWrap(e.id, e.from, e.to) });
-        }
-    });
-    if (changed.length) { edgeSet.update(changed); }
-}
-
 // Zoomed out (below ZOOM_DETAIL) the vendor mark and name are left out of the device icons, so the map is not a wall of
 // small text; zoomed in they come back. Only the icon images change (vis hides small labels on its own).
 var ZOOM_DETAIL = 0.6, zoomedOut = false, lastNodes = [];
@@ -1467,6 +1584,7 @@ function load() {
             showHistoryDiff(data);
         }
         rawData = data;                    // the node card reads this, so a hidden node can still be shown and un-hidden
+        asStatus = (!comparing && data.as_status) || {};
         renderDeviceList();
         data = groupUnknown(hideFiltered(data));
         var root = treeRoot(data);
@@ -1605,8 +1723,9 @@ function load() {
             openContextMenu(id === undefined ? null : id, oe.clientX, oe.clientY);
         });
         network.on('beforeDrawing', drawMapAreas);
-        network.on('hoverEdge', function (params) { hoveredEdge = params.edge; updateLldpLabels(); sizeEdgeLabels(); });
-        network.on('blurEdge', function () { hoveredEdge = null; updateLldpLabels(); sizeEdgeLabels(); });
+        network.on('afterDrawing', drawLinkLabels);
+        network.on('hoverEdge', function (params) { hoveredEdge = params.edge; updateLldpLabels(); network.redraw(); });
+        network.on('blurEdge', function () { hoveredEdge = null; updateLldpLabels(); network.redraw(); });
         network.on('dragStart', ctxMenu.close);
         network.on('zoom', function () { ctxMenu.close(); zoomDetail(); labelSize(); });
         network.on('hoverNode', function (params) { hoveredNode = params.node; paintEdges(); });
@@ -1615,12 +1734,14 @@ function load() {
         container.onmouseleave = function () { if (hoveredNode !== null) { hoveredNode = null; paintEdges(); } };
         network.on('click', function (params) {
             ctxMenu.close();
+            // A click on a label picks its link, also where the label lies over another line.
+            var link = labelAt(params.pointer.canvas) || (params.edges.length ? String(params.edges[0]) : null);
             if (params.nodes.length) { showNodePanel(params.nodes[0]); }
-            else if (params.edges.length && String(params.edges[0]).indexOf('bundle|') === 0) { openBundle(String(params.edges[0]).slice(7)); }
-            else if (params.edges.length) { showLinkPanel(params.edges[0]); }
+            else if (link && link.indexOf('bundle|') === 0) { openBundle(link.slice(7)); }
+            else if (link) { showLinkPanel(link); }
             else { closeNodePanel(); closeLinkPanel(); }
             updateLldpLabels();   // the selected LLDP link shows its ports
-            sizeEdgeLabels();
+            network.redraw();
         });
         network.on('doubleClick', function (params) {
             if (params.nodes.length) {
@@ -1862,6 +1983,34 @@ function toggleChanged(btn) {
 // nodeAs is {node id: AS number} for the nodes now on the map; the colours are read from the theme each frame.
 var AS_AREAS_KEY = 'confetti-topo-as-areas';
 var nodeAs = {};
+// {AS: {ebgp, down, devices, devices_down, state}} from the server (as_status): an AS with an eBGP session down is marked. Empty in Compare, and
+// for a stored snapshot that was taken without it.
+var asStatus = {};
+
+// The AS's health, or null when none of its eBGP sessions are down.
+function asDegraded(asn) {
+    var h = asStatus[asn];
+    return h && h.state !== 'ok' ? h : null;
+}
+
+// Orange: eBGP down. Red: eBGP down and none of the AS's devices answers ping.
+function asColour(h) { return h.state === 'down' ? '--red' : '--orange'; }
+
+// "(1 of 2 eBGP down)" / "(all 2 devices down, 1 of 2 eBGP down)". An area box shows it only while pointed at.
+function asHealthWhy(h) {
+    var ebgp = (h.down === h.ebgp ? 'all ' + h.ebgp : h.down + ' of ' + h.ebgp) + ' eBGP down';
+    if (h.state !== 'down') { return '(' + ebgp + ')'; }
+    return '(' + (h.devices === 1 ? 'its device is down' : 'all ' + h.devices + ' devices down') + ', ' + ebgp + ')';
+}
+
+// "degraded (1 of 2 eBGP down)", as the node card says it.
+function asHealthText(h) { return h.state + ' ' + asHealthWhy(h); }
+
+function asRow(info, asn) {
+    var h = asDegraded(asn);
+    var value = addRow(info, 'BGP AS', asn + (h ? ' - ' + asHealthText(h) : ''));
+    if (h) { value.style.color = 'var(' + asColour(h) + ')'; }
+}
 
 function asAreasOn() {
     return document.getElementById('as-btn').className === 'active' && shownLayers().indexOf('bgp') !== -1;
@@ -2034,13 +2183,49 @@ function drawnAsAreas() {
     return asDrawn.parts;
 }
 
+// The title of a box without the reason, and the size it is drawn at (the same with and without the reason).
+function asTitle(part) {
+    var bad = asDegraded(part.asn), b = part.box;
+    var text = 'AS ' + part.asn + (bad ? ' - ' + bad.state : '');
+    return { bad: bad, text: text, size: titleSize(text, 14, b.right - b.left + 2 * AS_PAD - 20) };
+}
+
+// The marked AS box under a point of the map (its title counts too), the smallest if two overlap; else null.
+var asHover = null;
+function asPartAt(p) {
+    var found = null, least = Infinity;
+    drawnAsAreas().forEach(function (part) {
+        var t = asTitle(part), b = part.box;
+        if (!t.bad) { return; }
+        var left = b.left - AS_PAD, top = b.top - AS_PAD, right = b.right + AS_PAD;
+        var inBody = p.x >= left && p.x <= right && p.y >= top && p.y <= b.bottom + AS_PAD;
+        var inTitle = p.x >= left && p.x <= Math.max(right, left + 10 + CHAR_W * t.size * t.text.length) &&
+            p.y >= top - t.size / 2 - 3 && p.y <= top + t.size / 2 + 3;
+        var area = (b.right - b.left) * (b.bottom - b.top);
+        if ((inBody || inTitle) && area < least) { found = part; least = area; }
+    });
+    return found;
+}
+
+function pointAtAsArea(ev) {
+    var part = null;
+    if (ev && network && nodeSet && asAreasOn()) {
+        var r = document.getElementById('net').getBoundingClientRect();
+        part = asPartAt(network.DOMtoCanvas({ x: ev.clientX - r.left, y: ev.clientY - r.top }));
+    }
+    if (part === asHover) { return; }
+    asHover = part;
+    if (network) { network.redraw(); }
+}
+
 function drawAsAreas(ctx) {
     if (!asAreasOn() || !nodeSet) { return; }
     var pad = AS_PAD;
     ctx.save();
     // Biggest first: a smaller box that overlaps a bigger one is drawn on top of it, so its label stays readable.
     var area = function (b) { return (b.right - b.left) * (b.bottom - b.top); };
-    drawnAsAreas().slice().sort(function (x, y) { return area(y.box) - area(x.box); }).forEach(function (part) {
+    // The pointed-at box comes last, so its longer title lies on top of the others.
+    drawnAsAreas().slice().sort(function (x, y) { return (x === asHover) - (y === asHover) || area(y.box) - area(x.box); }).forEach(function (part) {
         var b = part.box, asn = part.asn;
         var x = b.left - pad, y = b.top - pad, w = b.right - b.left + 2 * pad, h = b.bottom - b.top + 2 * pad;
         ctx.beginPath();
@@ -2049,18 +2234,20 @@ function drawAsAreas(ctx) {
         ctx.fillStyle = themeColor('--bg-muted');
         ctx.fill();
         ctx.globalAlpha = 1;
-        ctx.setLineDash([6, 4]);
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = themeColor('--text-dim');
+        // A degraded or down AS: a solid, thicker orange or red edge and a title that says what is down.
+        var title = asTitle(part), bad = title.bad;
+        ctx.setLineDash(bad ? [] : [6, 4]);
+        ctx.lineWidth = bad ? 3 : 1.5;
+        ctx.strokeStyle = themeColor(bad ? asColour(bad) : '--text-dim');
         ctx.stroke();
         ctx.setLineDash([]);
-        var text = 'AS ' + asn, size = titleSize(text, 14, w - 20);
+        var text = title.text + (bad && part === asHover ? ' ' + asHealthWhy(bad) : ''), size = title.size;
         ctx.font = 'bold ' + size + 'px monospace';
         ctx.textBaseline = 'middle';
         // The title sits on the top edge, outside the box, so it never lies over a node or an edge label inside.
         ctx.fillStyle = themeColor('--bg');
         ctx.fillRect(x + 6, y - size / 2 - 3, ctx.measureText(text).width + 8, size + 6);
-        ctx.fillStyle = themeColor('--text-dim');
+        ctx.fillStyle = themeColor(bad ? asColour(bad) : '--text-dim');
         ctx.fillText(text, x + 10, y + 1);
     });
     ctx.restore();
@@ -2411,13 +2598,13 @@ function showNodePanel(id) {
         addRow(info, 'subnet', node.label);
     } else if (node.ghost) {
         addRow(info, 'address', node.label);
-        if (node.asn) { addRow(info, 'BGP AS', node.asn); }
+        if (node.asn) { asRow(info, node.asn); }
     } else {
         fetch('/api/devices/' + node.device_id).then(function (r) { return r.json(); }).then(function (d) {
             if (selectedNode === id && !d.error) {
                 info.textContent = '';
                 fillDeviceInfo(info, d, node.device_type);
-                if (node.asn) { addRow(info, 'BGP AS', node.asn); }
+                if (node.asn) { asRow(info, node.asn); }
                 // Same as the right-click item: make this device the master of a tree layout (or stop).
                 var focusBtn = document.createElement('button');
                 focusBtn.type = 'button';
@@ -2784,6 +2971,8 @@ function openContextMenu(id, x, y) {
 }
 
 document.getElementById('net').addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+document.getElementById('net').addEventListener('mousemove', pointAtAsArea);
+document.getElementById('net').addEventListener('mouseleave', function () { pointAtAsArea(null); });
 
 restoreHiddenNodes();
 restoreHiddenIcons();

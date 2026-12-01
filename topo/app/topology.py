@@ -318,56 +318,11 @@ def build(conn, layer=None):
                 seen[link] = edge
 
     protos = [p for p in ("bgp", "ospf") if p in wanted]
-    if protos:
-        rows = conn.execute(
-            "SELECT device_id, proto, peer_ip, peer_device_id, remote_as, local_as, state, uptime, prefixes, area, local_if, flapping FROM adjacencies "
-            "WHERE proto IN ({})".format(",".join("?" * len(protos))),
-            protos,
-        ).fetchall()
-        sessions = {}   # (proto, {device, device}) -> {device_id: [rows that device reports]}
-        for r in rows:
-            remote = resolve(owners, r["device_id"], r["peer_device_id"], r["peer_ip"])
-            if remote is None:
-                # One ghost per peer IP across BGP and OSPF — the same router
-                # peering both ways is one box, not two.
-                gid = ghost_id("peer", r["peer_ip"])
-                ends = [r["local_as"] if r["local_as"] is not None else device_as.get(r["device_id"]), r["remote_as"]]
-                kind = _bgp_type(r["proto"], ends)
-                if r["proto"] == "bgp" and r["remote_as"] is not None and nodes[gid].get("asn") is None:
-                    nodes[gid]["asn"] = r["remote_as"]   # the area on the page puts the unknown peer in its AS
-                edges.append({
-                    "from": "dev:{}".format(r["device_id"]), "to": gid,
-                    "layer": r["proto"], "label": _session_label(r["proto"], ends, r["state"], kind),
-                    "bgp_type": kind, "up": _is_up(r), "flapping": bool(r["flapping"]),
-                    "details": [_session_report(r, names)],
-                })
-            else:
-                key = (r["proto"], frozenset([r["device_id"], remote]))
-                sessions.setdefault(key, {}).setdefault(r["device_id"], []).append(r)
-        # Both routers report the same session, so it arrives twice. Draw it
-        # once, from the lower device id to the higher so every edge between
-        # a pair points the same way. A session counts as up only if both
-        # ends say so; the state shown is the first one that is not. Two
-        # real sessions between the same pair (loopback and link address) stay
-        # two edges: they are paired by position, Established first.
-        for (proto, pair), by_dev in sessions.items():
-            lo, hi = sorted(pair)
-            a = sorted(by_dev.get(lo, []), key=lambda x: not _is_up(x))
-            b = sorted(by_dev.get(hi, []), key=lambda x: not _is_up(x))
-            for k in range(max(len(a), len(b))):
-                ends = [x[k] for x in (a, b) if k < len(x)]
-                bad = [x for x in ends if not _is_up(x)]
-                # A router's own AS (device_as) first; what the two rows say about each other fills a gap.
-                said = _as_numbers(ends, lo)
-                as_pair = [device_as.get(lo, said[0]), device_as.get(hi, said[1])]
-                kind = _bgp_type(proto, as_pair)
-                edges.append({
-                    "from": "dev:{}".format(lo), "to": "dev:{}".format(hi), "layer": proto,
-                    "label": _session_label(proto, as_pair, (bad or ends)[0]["state"], kind),
-                    "bgp_type": kind,
-                    "up": not bad, "flapping": any(x["flapping"] for x in ends),
-                    "details": [_session_report(x, names) for x in ends],
-                })
+    sessions = _sessions(conn, protos, owners, device_as, names, ghost_id, nodes) if protos else []
+    edges.extend(sessions)
+    # AS health counts the BGP sessions also when the BGP layer is not shown; then nothing is added to the map.
+    if "bgp" not in protos:
+        sessions = _sessions(conn, ["bgp"], owners, device_as, names, lambda kind, key: "ghost:{}:{}".format(kind, key))
 
     if "ipsec" in wanted:
         _ipsec(conn, ghost_id, edges)
@@ -398,7 +353,86 @@ def build(conn, layer=None):
         if p["node_id"] in nodes:
             nodes[p["node_id"]].update(x=p["x"], y=p["y"])
 
-    return {"nodes": list(nodes.values()), "edges": edges, "positions": positions}
+    return {"nodes": list(nodes.values()), "edges": edges, "positions": positions, "as_status": _as_health(sessions, nodes.values())}
+
+
+def _sessions(conn, protos, owners, device_as, names, ghost_id, nodes=None):
+    """The BGP/OSPF edges. ghost_id names the node of an unresolved peer. Without nodes, nothing is written to the map."""
+    edges = []
+    rows = conn.execute(
+        "SELECT device_id, proto, peer_ip, peer_device_id, remote_as, local_as, state, uptime, prefixes, area, local_if, flapping FROM adjacencies "
+        "WHERE proto IN ({})".format(",".join("?" * len(protos))),
+        protos,
+    ).fetchall()
+    sessions = {}   # (proto, {device, device}) -> {device_id: [rows that device reports]}
+    for r in rows:
+        remote = resolve(owners, r["device_id"], r["peer_device_id"], r["peer_ip"])
+        if remote is None:
+            # One ghost per peer IP across BGP and OSPF — the same router
+            # peering both ways is one box, not two.
+            gid = ghost_id("peer", r["peer_ip"])
+            ends = [r["local_as"] if r["local_as"] is not None else device_as.get(r["device_id"]), r["remote_as"]]
+            kind = _bgp_type(r["proto"], ends)
+            if nodes is not None and r["proto"] == "bgp" and r["remote_as"] is not None and nodes[gid].get("asn") is None:
+                nodes[gid]["asn"] = r["remote_as"]   # the area on the page puts the unknown peer in its AS
+            edges.append({
+                "from": "dev:{}".format(r["device_id"]), "to": gid,
+                "layer": r["proto"], "label": _session_label(r["proto"], ends, r["state"], kind),
+                "bgp_type": kind, "as_ends": ends, "up": _is_up(r), "flapping": bool(r["flapping"]),
+                "details": [_session_report(r, names)],
+            })
+        else:
+            key = (r["proto"], frozenset([r["device_id"], remote]))
+            sessions.setdefault(key, {}).setdefault(r["device_id"], []).append(r)
+    # Both routers report the same session, so it arrives twice. Draw it
+    # once, from the lower device id to the higher so every edge between
+    # a pair points the same way. A session counts as up only if both
+    # ends say so; the state shown is the first one that is not. Two
+    # real sessions between the same pair (loopback and link address) stay
+    # two edges: they are paired by position, Established first.
+    for (proto, pair), by_dev in sessions.items():
+        lo, hi = sorted(pair)
+        a = sorted(by_dev.get(lo, []), key=lambda x: not _is_up(x))
+        b = sorted(by_dev.get(hi, []), key=lambda x: not _is_up(x))
+        for k in range(max(len(a), len(b))):
+            ends = [x[k] for x in (a, b) if k < len(x)]
+            bad = [x for x in ends if not _is_up(x)]
+            # A router's own AS (device_as) first; what the two rows say about each other fills a gap.
+            said = _as_numbers(ends, lo)
+            as_pair = [device_as.get(lo, said[0]), device_as.get(hi, said[1])]
+            kind = _bgp_type(proto, as_pair)
+            edges.append({
+                "from": "dev:{}".format(lo), "to": "dev:{}".format(hi), "layer": proto,
+                "label": _session_label(proto, as_pair, (bad or ends)[0]["state"], kind),
+                "bgp_type": kind, "as_ends": as_pair,
+                "up": not bad, "flapping": any(x["flapping"] for x in ends),
+                "details": [_session_report(x, names) for x in ends],
+            })
+    return edges
+
+
+def _as_health(edges, nodes):
+    """{AS: {"ebgp", "down", "devices", "devices_down", "state"}} from the eBGP edges: a session counts once for each of its two AS, and is down
+    if either end says so. state is "ok", "degraded" (some down) or "down" (some down and every known device of the AS
+    does not answer ping; not checked is not down, and an AS of unknown peers only is never "down"). Flapping does not
+    count."""
+    out = {}
+    for e in edges:
+        if e.get("bgp_type") != "ebgp":
+            continue
+        for asn in e["as_ends"]:
+            h = out.setdefault(str(asn), {"ebgp": 0, "down": 0, "devices": 0, "devices_down": 0})
+            h["ebgp"] += 1
+            h["down"] += 0 if e["up"] else 1
+    for n in nodes:
+        h = out.get(str(n.get("asn")))
+        if h and n.get("device_id") is not None:
+            h["devices"] += 1
+            h["devices_down"] += 1 if n.get("reachable") == 0 else 0
+    for h in out.values():
+        cut = h["devices"] and h["devices_down"] == h["devices"]
+        h["state"] = "ok" if not h["down"] else ("down" if cut else "degraded")
+    return out
 
 
 def _vpn_report(r):
