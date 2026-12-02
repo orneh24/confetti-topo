@@ -91,6 +91,10 @@ asks. Only the `vpn` task and SSH devices do this: the same answer to another ta
 
 Backoff on failure: `next_poll_at = now + min(interval * 2**fail_count, TOPO_POLL_MAX_BACKOFF_S)`.
 
+**Polling mode and the poll bar** (constraint 59): Continuous / Manual (only a requested device: Collect now, Poll now or a syslog trigger) / Paused (nothing, until switched back) /
+Fixed (paused for N minutes, 1-1440, then Continuous). `GET|PUT /api/poller/mode`, `POST /api/poller/collect-now`, `GET /api/poller/status`;
+`static/pollbar.js` draws the bar under the header on every page except the full-height ones (topology, template editor; the map menu has Collect now and shows the answer as a toast). A collector turned off by its setting (`TOPO_PING_ENABLED`, `TOPO_SYSLOG_ENABLED`; `ping_enabled` / `syslog_enabled` in `/api/poller/status`) is a grey ring "off", not a red fault; a refused Collect now names the end of a fixed pause in local time. `/metrics` has `topo_poller_paused`.
+
 Commands and parsers (`app/collectors/ssh.py`, `app/parsers/ios.py`) use **pure regex, not
 `use_textfsm=True`** — deliberately, to avoid a hard dependency on the `ntc-templates` package, whose Alpine
 availability is unverified (same caution as confetti-traffic CLAUDE.md constraint 14). Confirmed against a
@@ -279,6 +283,9 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
 - **Find** (`app/find.py`, `/find`, `GET /api/find?q=`, the header search box on every page): an IP (the interface that holds it, the
   longest matching route per device and VRF), a prefix, a MAC (`interfaces.mac` owner and the switch ports that learned it,
   access port vs trunk) or text (devices, interfaces, LLDP names). Read-only, query time only, never an alias (constraint 37).
+  **Route lookup** (`find.route_path`, `GET /api/route-lookup?device_id=&ip=&vrf=`, a form on `/find`, `/find?route=<id>[,<ip>]`, the map's
+  right-click "Route lookup from here..."): follows the stored routes hop by hop (longest match, next hop's unique owner, ECMP branches,
+  at most 30 hops / 8 paths) to delivered, no route, left the lab, loop or too many hops. Stores nothing.
 - **Backups page** (`/backups`, `tools_routes.backups_page`, `GET /api/backups`, `GET /api/backups/search?q=&regex=1&invert=1`): the latest
   running-config backup per device, and a search over all of them on the masked text (up to 20 lines per device, with the parent line).
   Not under `/configs/` on purpose (that prefix is unauthenticated, constraint 28).
@@ -313,7 +320,11 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
 - **Big lists (added 2026-11-23)**, all per browser: the **Devices** page has chips (All, Down, Poll failing, Not polled yet, Template drift, one per role, each with a count)
   and a "Group by site" box (a heading row per site, `tr.grp`, click folds it; on by default above 20 devices; `tablesort.js` sorts inside a group); its Poll now / Delete
   buttons are only in the right-click menu. The **dashboard** Devices widget has "Problems only" (down, poll failing in whole or part, or drifted; on by default above 20 devices, `confetti-topo-dashboard-problems`).
-  **Recent changes** has "Hide flapping" and "Fold flapping" (on): the changes of one flapping item are one row, and its details pane lists them all. **Syslog** has 7 and 14 day
+  **Recent changes** (2026-12-01) has a one-line status strip instead of tiles (`static/statusstrip.js`, chips filter the table), every filter in the URL plus **Copy link**,
+  a refresh picker (off / 15 s ... 5 min, paused while the pane is open or the tab hidden), an **Occurred (est.)** column (constraint 58), "Fold repeats" (on): every item with 2 or more
+  changes is one row with "N changes" to expand it and a "net unchanged" pill when it ended where it began, a "N rows stand for M changes" note, and a notice when the load limit is hit. The limit is a Settings option ("Recent changes" box, `GET|PUT /api/settings/events-limit`, settings key `events_load_limit`, 500 to 10000, default 1000), also the most `/api/events` ever sends.
+  States are pills from `static/pills.js` (`statePill`) on every page; the Rainbow theme colours a table header by its column group (`th[data-grp]`). Syslog has a severity strip.
+  The Devices page keeps its own filter chips and has a **Flapping sessions** chip (`/api/devices` gives `flapping`, the count of the device's flapping BGP sessions) and a "flapping" pill in its Poll column. Before 2026-12-01 the changes of one flapping item were one row only when flapping. **Syslog** has 7 and 14 day
   windows, a count per severity and "Load older messages" (the server answers 2000 rows at most; the 15 s refresh waits while older rows are shown). Backups and the Settings
   credentials table have a filter box (`static/tablefilter.js`, `data-filter-table`; a bulk apply only touches the rows shown). On the topology, By site has "Bundle site links":
   the links between two sites are one wide faint band with a count between their best linked devices (`bundleEdge`; what is in it shows while pointed at); a session that is down, the selected device's links and a
@@ -544,6 +555,9 @@ topo/
   static/mapgeo.js     — the topology page's geometry: AS area boxes, where a far shared unknown node may go, link lanes and labels, combined
                          links, tree rows, link bends, cut-off layers; run by node in R62, R63, R69, R71, R72, R74
   static/ctxmenu.js    — right-click menus, loaded once by base.html (menu CSS at the end of layout.css); the SAME file as in confetti-traffic, copy it by hand and keep the two identical. A row carries data-ctx="<type>" and the page calls ctxMenu.register(type, fn(el, ev)); `ctxMenu.extend(fn(target, ev))` adds items to every menu (colresize.js); one document-level listener finds the row. Fill data-* attributes with ctxMenu.attr(), never esc(). A destructive item is `danger: true`, goes last and must ask confirm() (R29 fails a page that has one without). Used by every page: rows and a `page` menu for empty space (`document.documentElement.setAttribute('data-ctx', 'page')`; header/nav/footer keep the browser menu) on the dashboard, devices, device (one `row` menu per table body), conflicts, settings and changes pages, and the topology map (ctxMenu.open from vis's `oncontext`). Rows are looked up by id when the menu opens, because the tables are rebuilt on every refresh; a destructive item reuses the page's own confirming function. R29 checks it
+  static/pills.js      — `statePill(word)` (one pill style, ok / bad / running / idle) and the `th[data-grp]` column-group marker for Rainbow headers; topo only
+  static/statusstrip.js — `statusStrip.chip` / `render`: the one-line strip of filter chips (device page, Recent changes, Syslog); topo only
+  static/pollbar.js    — the poll bar under the header (mode, Collect now, last poll, countdown, health dots, `window.collectNow`); topo only
   static/fold.js       — Collapse / Expand for `.section[data-fold]` (`data-fold-default="closed"`) and every dashboard widget; the
                          choice per page and box in `confetti-topo-folded`; `fold.open(id)`. topo only (not shared)
   static/tablefilter.js — a text filter for a long table (`<input data-filter-table="id">`; hides rows with `filt-off`, applied again after every redraw). topo only (not shared)
@@ -558,7 +572,7 @@ topo/
   static/vendor/       — vis-network/ (vendored 10.1.5, no CDN; how to update: docs/TOPOLOGY-MAPPING.md §9), codemirror/ (the template editor)
   seed/devices.yaml.sample
   services/ — confetti-topo.initd, login-setup.sh, topo-backup.sh
-  scripts/  — topo-setup.sh, topo-update.sh, topo-db.sh (database backup/list/env/restore on the VM), seed_mock_lab.py (fake lab in a new scratch DB),
+  scripts/  — topo-setup.sh, topo-update.sh, topo-db.sh (database backup/list/env/restore on the VM), seed_mock_lab.py (fake lab in a new scratch DB), seed_big_lab.py (that lab plus N devices over M sites, events, routes, syslog),
               capture_readme.py (re-records docs/img/ from that mock lab; run after any UI change)
 dev/capture_output.py — capture show-command output from a real device for a new parser (writes outside the repo; refuses
                         commands that can print a configuration or a key)
@@ -857,6 +871,16 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     every AS title (`siteTitle`; the title drawn and the box labels keep off are the same). DOS Blue has its own colour for
     LLDP, OSPF, default route, eBGP, IPsec and down, and a longer dash for a down link; Neon Green keeps one hue. Checked by
     R75.
+58. **"Occurred (est.)" comes only from a timer the poll already read, and never replaces the poll time.** `events.est_from_age` turns a
+    BGP Up/Down timer, an IPsec SA uptime or a route age into `events.est_at` (+ `est_source`) on the event of that poll. It is empty for
+    "never", an unparsable text, or a timer older than the task's last good poll; `events.at` is untouched, `emit` still never commits, no
+    device command is added, and the column is added in place (constraint 34). The page shows both times. Checked by R76.
+59. **A polling mode only decides what the poller claims.** `poller.get_mode` / `set_mode` (`settings` keys `poll_mode`, `poll_mode_until`):
+    `continuous` claims as before; `manual` claims only a requested, healthy device; `paused` and `fixed` claim nothing, and a fixed
+    pause ends by itself (one `poll_mode_changed` event, `device_id` NULL, also one per change by hand). The `'running'` lock, its release
+    in `finally` and the backoff are never touched (constraint 14); `POST /api/poller/collect-now` sets `poll_requested_at` only on devices
+    with `fail_count = 0`, is a 409 while paused or fixed, and never clears a backoff; the syslog trigger is silent while paused or fixed;
+    per-device Poll now still works. Checked by R77.
 
 ## Regression gate
 
@@ -884,7 +908,8 @@ big-map layouts and bent links (R72, constraint 54);
 open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the DOS Blue link colours (R75, constraint 57);
-the next constraint (58) takes `R76`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
+the next constraint (60) takes `R78`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

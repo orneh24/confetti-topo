@@ -116,6 +116,10 @@ function partly(d) { return !isUnpolled(d) && !(d.fail_count > 0) && (d.failed_t
 // Result of the last poll: a tick, a cross, or a dash when it was never polled.
 // fail_count is the number of polls in a row that got nothing; last_poll_ok is the last time one did.
 function pollResultIcon(d) {
+    var fl = d.flapping > 0 ? '<span class="pill running" title="' + d.flapping + ' BGP session(s) flapping">flapping</span> ' : '';
+    return fl + pollResultIcon0(d);
+}
+function pollResultIcon0(d) {
     if (isUnpolled(d)) { return ''; }
     if (d.fail_count > 0) {
         return '<span class="pill bad" title="Last poll failed (' + d.fail_count + ' in a row)' +
@@ -173,7 +177,7 @@ function driftCell(d) {
 }
 
 // Quick filters (chips) and the site grouping. Both are kept in the browser only.
-var chip = 'all';   // all | down | fail | never | drift | role:<name>
+var chip = 'all';   // all | down | fail | flap | never | drift | role:<name>
 var GROUP_KEY = 'confetti-topo-devices-group', FOLD_KEY = 'confetti-topo-devices-folded';
 var foldedSites = {};
 try { foldedSites = JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch (e) { foldedSites = {}; }
@@ -182,12 +186,14 @@ function isDown(d) { return d.reachable === 0 || d.reachable === false; }
 function isFailing(d) { return !isUnpolled(d) && (d.fail_count > 0 || partly(d)); }
 function neverPolled(d) { return !isUnpolled(d) && d.enabled && !d.last_poll_ok && !(d.fail_count > 0); }
 function isDrifted(d) { return d.drift_status === 'drifted'; }
+function isFlapping(d) { return d.flapping > 0; }
 function chipMatch(d) {
     if (chip === 'all') { return true; }
     if (chip === 'down') { return isDown(d); }
     if (chip === 'fail') { return isFailing(d); }
     if (chip === 'never') { return neverPolled(d); }
     if (chip === 'drift') { return isDrifted(d); }
+    if (chip === 'flap') { return isFlapping(d); }
     return chip.indexOf('role:') === 0 && d.role === chip.slice(5);
 }
 function pickChip(c) { chip = chip === c ? 'all' : c; renderDevices(); }
@@ -196,6 +202,7 @@ function renderChips() {
     var defs = [['all', 'All', allDevices.length, false],
         ['down', 'Down', allDevices.filter(isDown).length, true],
         ['fail', 'Poll failing', allDevices.filter(isFailing).length, true],
+        ['flap', 'Flapping sessions', allDevices.filter(isFlapping).length, true],
         ['never', 'Not polled yet', allDevices.filter(neverPolled).length, false],
         ['drift', 'Template drift', allDevices.filter(isDrifted).length, true]];
     var roles = {};

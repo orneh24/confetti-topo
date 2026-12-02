@@ -3314,6 +3314,8 @@ function openContextMenu(id, x, y, linkId) {
             { label: 'Export JSON', action: exportJson },
             { label: 'Tidy AS areas', action: tidyAsAreas, disabled: treeOn },
             { label: 'Re-arrange', action: rearrange, disabled: treeOn },
+            // The poll bar is hidden on this full-height page (static/pollbar.js keeps the function).
+            { label: 'Collect now (poll every device)', action: function () { if (window.collectNow) { window.collectNow().then(function (o) { toast(o.text); }); } } },
             // The page footer's two fun buttons are hidden on this full-height page; they live here instead.
             { label: 'Is it DNS..?', action: function () { window.open('https://isitdns.com/', '_blank', 'noopener,noreferrer'); } },
             { label: 'Make it rain!', action: function () { confettiBlast(null); } },
@@ -3338,6 +3340,7 @@ function openContextMenu(id, x, y, linkId) {
             { label: 'Open device page', action: function () { window.location.href = '/devices/' + node.device_id; }, disabled: !isDevice },
             { label: 'Rename on map\u2026', action: function () { renameOnMap(id); }, disabled: !canRename(node) },
             { label: 'View routing table', action: function () { window.location.href = '/devices/' + node.device_id + '#routes'; }, disabled: !isDevice },
+            { label: 'Route lookup from here…', action: function () { window.location.href = '/find?route=' + node.device_id; }, disabled: !isDevice },
             { label: 'Hide this node', action: function () {
                 hiddenNodes[id] = true;
                 saveHiddenNodes();

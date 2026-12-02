@@ -7,11 +7,6 @@
     background: var(--bg-card); border-bottom: 1px solid var(--border);
 }
 th { position: sticky; top: 0; background: var(--bg-card); }
-.sev0, .sev1, .sev2, .sev3 { color: var(--red); }
-.sev4 { color: var(--yellow); }
-.sev5, .sev6 { color: var(--text); }
-.sev7 { color: var(--text-dim); }
-.sev-null { color: var(--gray); }
 .mono { white-space: pre-wrap; word-break: break-word; }
 .count { color: var(--text-dim); font-size: 11px; margin-left: auto; }
 .more-row { margin: 10px 0 4px; text-align: center; }
@@ -39,6 +34,7 @@ th { position: sticky; top: 0; background: var(--bg-card); }
     <input type="text" id="f-q" placeholder="search message...">
     <span class="count" id="row-count"></span>
 </div>
+<div class="status-strip" id="sev-strip" style="padding: 8px 24px 0; margin-bottom: 0"></div>
 <div class="container stack">
     <div class="section">
         <div class="section-body">
@@ -135,20 +131,32 @@ function loadOlder() {
     });
 }
 
-function sevSummary(list) {
-    var n = {};
-    list.forEach(function (m) { var k = m.severity === null || m.severity === undefined ? '-' : m.severity; n[k] = (n[k] || 0) + 1; });
-    return Object.keys(n).sort().map(function (k) { return n[k] + ' ' + (k === '-' ? 'no severity' : SEV_NAMES[k]); }).join(' · ');
+// The status strip: how many messages in view are at least this severe. A chip sets the severity filter above (the same
+// three steps as its dropdown); click the lit one to clear it. When a filter is on, a chip wider than it has no count:
+// the list holds nothing it could count.
+var SEV_STEPS = [['3', 'Error or worse', 'bad'], ['4', 'Warning or worse', 'running'], ['6', 'Info or worse', 'idle']];
+function renderSevStrip(list) {
+    var active = document.getElementById('f-severity').value;
+    var chips = SEV_STEPS.map(function (s) {
+        var wider = active !== '' && parseInt(s[0], 10) > parseInt(active, 10);
+        var n = list.filter(function (m) { return m.severity !== null && m.severity !== undefined && m.severity <= parseInt(s[0], 10); }).length;
+        return { label: s[1], text: wider ? undefined : String(n), cls: n && s[2] !== 'idle' ? s[2] : 'idle', on: active === s[0],
+                 title: active === s[0] ? 'Click to show every severity again' : 'Click to show only these',
+                 onClick: function () { filterBy('f-severity', active === s[0] ? '' : s[0]); } };
+    });
+    var none = list.filter(function (m) { return m.severity === null || m.severity === undefined; }).length;
+    if (none) { chips.push({ label: 'No severity', text: String(none), cls: 'idle', plain: true }); }
+    statusStrip.render(document.getElementById('sev-strip'), chips);
 }
 
 function draw(list) {
     loaded = list;
+    renderSevStrip(list);
     {
         var rows = '';
         var band = false, lastSrc = null;
         for (var i = 0; i < list.length; i++) {
             var m = list[i];
-            var sevCls = m.severity === null || m.severity === undefined ? 'sev-null' : 'sev' + m.severity;
             var sevLabel = m.severity === null || m.severity === undefined ? '' : (m.severity + ' ' + (SEV_NAMES[m.severity] || ''));
             var hostCell = m.host || m.source_ip;
             if (i && hostCell !== lastSrc) band = !band;
@@ -163,7 +171,7 @@ function draw(list) {
                 '" data-at="' + ctxMenu.attr(m.received_at) + '">' +
                 '<td>' + new Date(m.received_at).toLocaleString() + '</td>' +
                 '<td>' + hostCell + '</td>' +
-                '<td class="' + sevCls + '">' + esc(sevLabel) + '</td>' +
+                '<td>' + (sevLabel ? '<span class="pill ' + (m.severity <= 3 ? 'bad' : (m.severity === 4 ? 'running' : 'idle')) + '">' + esc(sevLabel) + '</span>' : '') + '</td>' +
                 '<td>' + esc(m.mnemonic || '') + '</td>' +
                 '<td class="mono">' + esc(m.message) + '</td>' +
                 '<td>' + (m.origin && m.origin !== 'local' ? esc(m.origin) : '') + '</td>' +
@@ -172,7 +180,7 @@ function draw(list) {
         document.getElementById('rows').innerHTML = rows;
         document.getElementById('empty').style.display = list.length ? 'none' : 'block';
         document.getElementById('setup-help').style.display = list.length ? 'none' : 'block';
-        document.getElementById('row-count').textContent = list.length + ' messages' + (list.length ? ': ' + sevSummary(list) : '');
+        document.getElementById('row-count').textContent = list.length + ' messages';
         document.getElementById('more-row').style.display = moreAvailable ? 'block' : 'none';
         document.getElementById('more-note').textContent = list.length + ' shown' + (olderShown ? '; auto refresh is paused, change a filter to start again' : '');
     }

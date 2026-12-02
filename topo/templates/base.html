@@ -63,6 +63,27 @@
     {% endfor %}
 </div>
 
+<!-- Poll bar (static/pollbar.js): polling mode, Collect now, last poll, countdown, collector health. Hidden on full-height pages. -->
+<div class="pollbar" id="pollbar" role="status" aria-label="Polling status">
+    <span class="pb-item" title="The poller thread"><span class="pb-dot" id="pb-dot-poller"></span>poller</span>
+    <span class="pb-item" title="The ping checker thread"><span class="pb-dot" id="pb-dot-ping"></span>ping</span>
+    <span class="pb-item" title="The UDP syslog listener"><span class="pb-dot" id="pb-dot-syslog"></span>syslog</span>
+    <span class="pb-item">Mode
+        <select id="pb-mode" aria-label="Polling mode" title="Continuous: normal schedule. Manual: only a requested device (Collect now, Poll now, syslog trigger). Paused: nothing is polled. Fixed: paused for N minutes, then continuous.">
+            <option value="continuous">Continuous</option><option value="manual">Manual</option>
+            <option value="paused">Paused</option><option value="fixed">Paused for...</option>
+        </select>
+        <span id="pb-fixed" style="display:none"><input type="number" id="pb-min" min="1" max="1440" value="30" aria-label="Minutes"> min
+            <button type="button" id="pb-set">Set</button></span>
+    </span>
+    <button type="button" id="pb-collect">Collect now</button>
+    <span class="pb-item">Last poll <b id="pb-last">-</b></span>
+    <span class="pb-item">Next tick <b id="pb-next">-</b></span>
+    <span class="pb-item">Polling <b id="pb-run">-</b></span>
+    <span class="pb-item" id="pb-fail" style="display:none"></span>
+    <span class="pb-msg" id="pb-msg"></span>
+</div>
+
 {% block kpis %}{% endblock %}
 
 <div class="page">
@@ -141,12 +162,15 @@ F10 or Alt           menu bar (arrows, Enter, hot letters)
 Tab                  move between buttons and fields</p>
 </div>
 
+<script src="/static/pills.js"></script>
+<script src="/static/statusstrip.js"></script>
 <script src="/static/ctxmenu.js"></script>
 <script src="/static/confetti-links.js"></script>
 <script src="/static/tablesort.js"></script>
 <script src="/static/colresize.js"></script>
 <script src="/static/tablefilter.js"></script>
 <script src="/static/fold.js"></script>
+<script src="/static/pollbar.js"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

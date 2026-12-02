@@ -145,6 +145,93 @@ def _best_routes(conn, ip):
     return out
 
 
+MAX_HOPS = 30
+MAX_PATHS = 8
+
+
+def route_path(conn, device_id, ip_text, vrf="default"):
+    """Follow a destination IP hop by hop over the stored RIBs, from one device. Query time only: no device command,
+    nothing stored, and a next hop is matched to a device only when exactly one device holds that address
+    (topology.interface_owners, constraints 12 and 37). Equal-cost routes branch (at most MAX_PATHS paths).
+
+    Each path ends in one result: delivered (a connected or local route), no route, left the lab (a next hop no
+    single device owns), loop or too many hops. Raises ValueError for a bad address or an unknown device."""
+    from . import topology
+    try:
+        ip = ipaddress.ip_address((ip_text or "").strip())
+    except ValueError:
+        raise ValueError("not an IP address")
+    names = {r["id"]: r["hostname"] for r in conn.execute("SELECT id, hostname FROM devices")}
+    if device_id not in names:
+        raise ValueError("unknown device")
+    owners = topology.interface_owners(conn)
+    dest_owner = owners.get(str(ip))
+    tables = {}   # device_id -> [(net, row)] of its RIB, read once
+
+    def rib(dev):
+        if dev not in tables:
+            rows = []
+            for r in conn.execute("SELECT vrf, prefix, protocol, next_hop, interface FROM routes "
+                                  "WHERE device_id = ? AND kind = 'rib'", (dev,)):
+                try:
+                    rows.append((ipaddress.ip_network(r["prefix"], strict=False), r))
+                except ValueError:
+                    continue
+            tables[dev] = rows
+        return tables[dev]
+
+    def best(dev, table_vrf):
+        found = [(n, r) for n, r in rib(dev) if r["vrf"] == table_vrf and n.version == ip.version and ip in n]
+        if not found:
+            return []
+        top = max(n.prefixlen for n, _ in found)
+        return [r for n, r in found if n.prefixlen == top]
+
+    paths = []
+    state = {"truncated": False}
+
+    def walk(dev, table_vrf, hops, seen):
+        if len(paths) >= MAX_PATHS:
+            state["truncated"] = True
+            return
+        routes = best(dev, table_vrf)
+        if not routes and table_vrf != "default" and not any(r["vrf"] == table_vrf for _, r in rib(dev)):
+            table_vrf = "default"   # that device has no such VRF: its global table
+            routes = best(dev, table_vrf)
+        if not routes:
+            paths.append({"hops": hops + [{"device": names[dev], "device_id": dev, "vrf": table_vrf, "prefix": "",
+                                           "protocol": "", "next_hop": "", "interface": "", "result": "no route"}],
+                          "result": "no route"})
+            return
+        for r in routes:
+            hop = {"device": names[dev], "device_id": dev, "vrf": table_vrf, "prefix": r["prefix"],
+                   "protocol": r["protocol"], "next_hop": r["next_hop"], "interface": r["interface"], "result": ""}
+            chain = hops + [hop]
+            if r["protocol"] in ("connected", "local") or not r["next_hop"]:
+                hop["result"] = "delivered"
+                if dest_owner and dest_owner != dev:
+                    hop["result"] = "delivered on the connected network (address is on {})".format(names[dest_owner])
+                paths.append({"hops": chain, "result": "delivered"})
+                continue
+            nxt = owners.get(r["next_hop"])
+            if nxt is None or nxt == dev:
+                hop["result"] = "left the lab: no single device holds {}".format(r["next_hop"])
+                paths.append({"hops": chain, "result": "left the lab"})
+            elif nxt in seen:
+                hop["result"] = "loop back to {}".format(names[nxt])
+                paths.append({"hops": chain, "result": "loop"})
+            elif len(chain) >= MAX_HOPS:
+                hop["result"] = "stopped after {} hops".format(MAX_HOPS)
+                paths.append({"hops": chain, "result": "too many hops"})
+            else:
+                hop["result"] = "to " + names[nxt]
+                walk(nxt, table_vrf, chain, seen | {nxt})
+
+    walk(device_id, vrf or "default", [], {device_id})
+    return {"source": names[device_id], "destination": str(ip), "vrf": vrf or "default", "paths": paths,
+            "truncated": state["truncated"]}
+
+
 def _find_prefix(conn, net):
     out = []
     addrs = []

@@ -481,6 +481,12 @@ def init_db():
     # The name a device is shown with on the topology map (operator's choice; '' = its hostname). Never an identity.
     if "display_name" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
         db.execute("ALTER TABLE devices ADD COLUMN display_name TEXT NOT NULL DEFAULT ''")
+    # An estimate of when a change really happened, from a device timer (events.est_from_age); `at` stays the poll time.
+    have = [r[1] for r in db.execute("PRAGMA table_info(events)")]
+    if "est_at" not in have:
+        db.execute("ALTER TABLE events ADD COLUMN est_at TEXT")
+    if "est_source" not in have:
+        db.execute("ALTER TABLE events ADD COLUMN est_source TEXT NOT NULL DEFAULT ''")
     db.execute("CREATE INDEX IF NOT EXISTS idx_if_network ON interfaces(network)")
     db.commit()
     db.close()

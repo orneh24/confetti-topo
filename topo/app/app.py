@@ -346,6 +346,21 @@ def api_find():
     return jsonify(find_mod.find(db.get_db(), q))
 
 
+@app.route("/api/route-lookup", methods=["GET"])
+def api_route_lookup():
+    """Follow ?ip= hop by hop from ?device_id= over the stored routes (?vrf=, default 'default'). Query time only
+    (app/find.py route_path, constraint 37): no device command, nothing written."""
+    try:
+        device_id = int(request.args.get("device_id", ""))
+    except ValueError:
+        return jsonify({"error": "device_id is required"}), 400
+    try:
+        return jsonify(find_mod.route_path(db.get_db(), device_id, request.args.get("ip", ""),
+                                           (request.args.get("vrf") or "default").strip()[:64]))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+
 # ---------------------------------------------------------------------------
 # Devices
 #
@@ -380,7 +395,9 @@ def api_list_devices():
     failed = {}
     for r in conn.execute("SELECT device_id, task FROM task_status WHERE state = 'failed' ORDER BY rowid"):
         failed.setdefault(r["device_id"], []).append(r["task"])
-    return jsonify([dict(device_row(r), failed_tasks=failed.get(r["id"], [])) for r in rows])
+    flapping = {r["device_id"]: r["n"] for r in conn.execute(
+        "SELECT device_id, COUNT(*) AS n FROM adjacencies WHERE flapping = 1 GROUP BY device_id")}
+    return jsonify([dict(device_row(r), failed_tasks=failed.get(r["id"], []), flapping=flapping.get(r["id"], 0)) for r in rows])
 
 
 @app.route("/api/devices", methods=["POST"])
@@ -759,6 +776,37 @@ def flap_display(conn):
     return out
 
 
+# How many changes Recent changes asks /api/events for (and the most that endpoint ever sends). The floor keeps the
+# dashboard's own limit=200 whole.
+EVENTS_LIMIT_KEY, EVENTS_LIMIT_DEFAULT, EVENTS_LIMIT_MIN, EVENTS_LIMIT_MAX = "events_load_limit", 1000, 500, 10000
+
+
+def events_limit(conn):
+    try:
+        v = int(db.get_setting(conn, EVENTS_LIMIT_KEY) or EVENTS_LIMIT_DEFAULT)
+    except ValueError:
+        return EVENTS_LIMIT_DEFAULT
+    return v if EVENTS_LIMIT_MIN <= v <= EVENTS_LIMIT_MAX else EVENTS_LIMIT_DEFAULT
+
+
+@app.route("/api/settings/events-limit", methods=["GET"])
+def api_get_events_limit():
+    return jsonify({"limit": events_limit(db.get_db()), "min": EVENTS_LIMIT_MIN, "max": EVENTS_LIMIT_MAX})
+
+
+@app.route("/api/settings/events-limit", methods=["PUT"])
+def api_put_events_limit():
+    """Body {"limit": 500-10000}; a bad value is a 400 and changes nothing."""
+    data = request.get_json(force=True, silent=True)
+    v = data.get("limit") if isinstance(data, dict) else None
+    if isinstance(v, bool) or not isinstance(v, int) or not EVENTS_LIMIT_MIN <= v <= EVENTS_LIMIT_MAX:
+        return jsonify({"error": "limit must be a whole number from {} to {}".format(EVENTS_LIMIT_MIN, EVENTS_LIMIT_MAX)}), 400
+    conn = db.get_db()
+    db.set_setting(conn, EVENTS_LIMIT_KEY, str(v))
+    conn.commit()
+    return jsonify({"limit": v, "min": EVENTS_LIMIT_MIN, "max": EVENTS_LIMIT_MAX})
+
+
 @app.route("/api/settings/flap-display", methods=["GET"])
 def api_get_flap_display():
     return jsonify(flap_display(db.get_db()))
@@ -783,6 +831,84 @@ def api_put_flap_display():
         db.set_setting(conn, FLAP_DISPLAY[k][0], str(data[k]))
     conn.commit()
     return jsonify(flap_display(conn))
+
+
+# ---- Poll mode, Collect now and the status bar (constraint 59). Only decides what the poller claims; never
+# touches a device, the per-device lock or the backoff.
+_POLLABLE = "enabled = 1 AND (role != 'node' OR platform = 'confetti_node')"
+
+
+def _epoch_iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) if t else None
+
+
+@app.route("/api/poller/mode", methods=["GET"])
+def api_get_poller_mode():
+    conn = db.get_db()
+    out = poller.get_mode(conn)
+    conn.commit()   # a fixed pause that ran out is written here
+    return jsonify({"mode": out["mode"], "until": db.iso(out["until"]), "modes": list(poller.MODES)})
+
+
+@app.route("/api/poller/mode", methods=["PUT"])
+def api_put_poller_mode():
+    """Body {"mode": continuous|manual|paused|fixed, "minutes": 1-1440 (fixed only)}. A real change is one event."""
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict) or data.get("mode") not in poller.MODES:
+        return jsonify({"error": "mode must be one of: " + ", ".join(poller.MODES)}), 400
+    minutes = data.get("minutes")
+    if data["mode"] == "fixed":
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 1440:
+            return jsonify({"error": "minutes must be a whole number from 1 to 1440"}), 400
+    conn = db.get_db()
+    out = poller.set_mode(conn, data["mode"], minutes)
+    conn.commit()
+    return jsonify({"mode": out["mode"], "until": db.iso(out["until"]), "modes": list(poller.MODES)})
+
+
+@app.route("/api/poller/collect-now", methods=["POST"])
+def api_poller_collect_now():
+    """Ask every pollable device for a poll on the next tick (poll_requested_at, the syslog trigger's way). A device
+    that is failing keeps its backoff: the claim still needs fail_count = 0. Refused while paused."""
+    conn = db.get_db()
+    mode = poller.get_mode(conn)
+    if not poller.requests_allowed(mode["mode"]):
+        conn.commit()
+        return jsonify({"error": "Polling is paused; switch the mode first", "mode": mode["mode"],
+                        "until": db.iso(mode["until"]) if mode["until"] else None}), 409
+    queued = conn.execute(
+        "UPDATE devices SET poll_requested_at = ? WHERE {} AND fail_count = 0 AND poll_requested_at = ''".format(_POLLABLE),
+        (db.sqlite_now(),)).rowcount
+    in_backoff = conn.execute(
+        "SELECT COUNT(*) FROM devices WHERE {} AND fail_count > 0".format(_POLLABLE)).fetchone()[0]
+    conn.commit()
+    return jsonify({"queued": queued, "in_backoff": in_backoff})
+
+
+@app.route("/api/poller/status", methods=["GET"])
+def api_poller_status():
+    conn = db.get_db()
+    mode = poller.get_mode(conn)
+    conn.commit()
+    one = lambda sql: conn.execute(sql.format(_POLLABLE)).fetchone()[0]   # noqa: E731
+    last_poll = conn.execute("SELECT MAX(received_at) FROM poll_history").fetchone()[0]
+    next_due = conn.execute(
+        "SELECT MIN(next_poll_at) FROM devices WHERE {} AND next_poll_at != '' AND poll_state = 'idle'".format(_POLLABLE)
+    ).fetchone()[0]
+    return jsonify({
+        "mode": mode["mode"], "until": db.iso(mode["until"]),
+        "last_tick_at": _epoch_iso(poller.last_tick_at), "next_tick_at": _epoch_iso(poller.next_tick_at),
+        "tick_s": config.POLL_TICK_S,
+        "last_poll_at": db.iso(last_poll) if last_poll else None,
+        "next_due_at": db.iso(next_due) if next_due else None,
+        "polling_now": one("SELECT COUNT(*) FROM devices WHERE {} AND poll_state = 'running'"),
+        "requested": one("SELECT COUNT(*) FROM devices WHERE {} AND poll_requested_at != ''"),
+        "devices": one("SELECT COUNT(*) FROM devices WHERE {}"),
+        "failing": one("SELECT COUNT(*) FROM devices WHERE {} AND fail_count > 0"),
+        "poller_running": poller.is_running(), "reach_running": reach.is_running(),
+        "ping_enabled": config.PING_ENABLED, "syslog_enabled": config.SYSLOG_ENABLED,
+        "syslog_listening": syslog_server.is_listening(),
+    })
 
 
 # The other Confetti projects: a header shortcut each (static/confetti-links.js). A link target in the browser; the
@@ -1338,7 +1464,7 @@ def api_events():
     """Change events from the poller (events.py), newest first.
 
     ?device_id=N, ?kind=, ?severity=info|warning|critical, ?hours=N (default
-    168), ?limit=N (default 100, max 1000). Each row also carries type, change,
+    168), ?limit=N (default 100, max = the Settings load limit, 1000 unless changed). Each row also carries type, change,
     item, before and after from events.describe().
     """
     args = request.args
@@ -1353,11 +1479,12 @@ def api_events():
             where.append(col + " = ?")
             params.append(args[key])
     try:
-        limit = max(1, min(int(args.get("limit", "100")), 1000))
+        limit = max(1, min(int(args.get("limit", "100")), events_limit(db.get_db())))
     except ValueError:
         limit = 100
     rows = db.get_db().execute(
-        """SELECT e.id, e.at, e.device_id, d.hostname, e.kind, e.severity, e.subject, e.detail
+        """SELECT e.id, e.at, e.device_id, d.hostname, e.kind, e.severity, e.subject, e.detail,
+                  e.est_at, e.est_source
            FROM events e LEFT JOIN devices d ON d.id = e.device_id
            WHERE {} ORDER BY e.id DESC LIMIT ?""".format(" AND ".join(where)),
         params + [limit],
@@ -1366,6 +1493,7 @@ def api_events():
     for r in rows:
         d = dict(r)
         d["at"] = db.iso(d["at"])
+        d["est_at"] = db.iso(d["est_at"]) if d["est_at"] else None   # when it probably happened, from a device timer (constraint 58)
         d.update(events.describe(d["kind"], d["subject"], d["detail"], d["hostname"]))
         out.append(d)
     return jsonify(out)

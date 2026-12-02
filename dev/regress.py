@@ -1816,6 +1816,9 @@ def _():
     a = add_device(conn, "192.0.2.1", hostname="rtr-a")
     b = add_device(conn, "192.0.2.2", hostname="rtr-b")
     _put_iface(conn, a, "Gi2", "198.51.100.1")
+    _put_iface(conn, b, "Gi2", "198.51.100.2")
+    conn.execute("INSERT INTO routes (device_id, vrf, kind, prefix, protocol, next_hop, interface, last_seen) VALUES "
+                 "(?, 'default', 'rib', '203.0.113.0/24', 'static', '198.51.100.2', '', '2026-01-01 00:00:00')", (a,))
     conn.execute("UPDATE interfaces SET prefix_len = 24, network = '198.51.100.0/24', mac = '0011.2233.4455' WHERE device_id = ?", (a,))
     conn.execute("INSERT INTO mac_table (device_id, vlan, mac, port, last_seen) VALUES (?, '10', '0011.2233.4455', 'Gi0/7', ?)",
                  (b, m["db"].sqlite_now()))
@@ -1842,6 +1845,13 @@ def _():
     need(c.get("/api/find?q=").status_code == 400, "an empty query must be a 400", p)
     c.get("/api/find?q=rtr")
     c.get("/api/find?q=198.51.100.0/24")
+    # Route lookup follows stored routes to the device that holds the next hop, and only reads.
+    rl = c.get("/api/route-lookup?device_id=%d&ip=203.0.113.9" % a).get_json() or {}
+    paths = rl.get("paths") or [{}]
+    hops = paths[0].get("hops", [])
+    need([h.get("device") for h in hops] == ["rtr-a", "rtr-b"] and paths[0].get("result") == "no route",
+         "route lookup must go from the static route to the next hop's device and stop where it has no route: %r" % rl, p)
+    need(c.get("/api/route-lookup?device_id=%d&ip=nope" % a).status_code == 400, "a bad address must be a 400", p)
     # Test login: the collector is replaced by a fake that answers the version task; nothing may be stored.
     ssh = m["ssh"]
     real = ssh.run_tasks
@@ -2433,6 +2443,13 @@ def _():
     poll("FULL", None, "ospf")
     need(conn.execute("SELECT COUNT(*) FROM adjacencies WHERE proto = 'ospf' AND flapping = 1").fetchone()[0] == 0, "OSPF must never be flapping", p)
     need(conn.execute("SELECT COUNT(*) FROM bgp_changes WHERE peer_ip = ? AND at > datetime('now', '-1 hour')", (peer,)).fetchone()[0] == 0, "OSPF changes must not be recorded", p)
+    # the Devices page's Flapping sessions chip: /api/devices counts the device's flapping sessions
+    for _ in range(3):
+        poll("Idle", "00:00:10")
+        poll("Established", "00:00:20")
+    need(flapping() == 1, "the setup must leave the peer flapping", p)
+    listed = {d["id"]: d for d in m["appmod"].app.test_client().get("/api/devices").get_json()}
+    need(listed[did].get("flapping") == 1, "/api/devices must count a flapping session on its device: %r" % listed[did].get("flapping"), p)
     src = read("topo/app/flap.py")
     need("send_command" not in src and "ConnectHandler" not in src, "flap.py must not talk to a device", p)
     need(len(grep(r"flap\.prune", "topo/app/poller.py")) == 1, "the poller tick must prune bgp_changes", p)
@@ -4079,6 +4096,244 @@ if (downDashes() !== true) { bad.push('Neon Green keeps the usual dash'); }
         got = dict(re.findall(r"--(cyan|blue|green|purple|pink|red):\s*(#[0-9a-fA-F]{6})", m.group(1)))
         need(len(got) == 6 and len({v.lower() for v in got.values()}) == 6,
              "layout.css: LLDP, OSPF, default route, eBGP, IPsec and down need six different colours: %s" % got, p)
+    return p
+
+
+@check("R76", "Occurred (est.) comes only from a timer the poll already read, never replaces the poll time, and stays empty when no timer says")
+def _():
+    # Constraint 58.
+    p = []
+    m, conn = fresh_db()
+    ssh, events = m["ssh"], m["events"]
+    from datetime import datetime, timedelta, timezone
+
+    def when(seconds_ago):
+        return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%d %H:%M:%S")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+    need({"est_at", "est_source"} <= cols, "db.init_db must add events.est_at and est_source: %r" % sorted(cols), p)
+    if not {"est_at", "est_source"} <= cols:
+        return p
+    did = add_device(conn, "192.0.2.10", "h1")
+    peer = "198.51.100.1"
+
+    def poll(state, up):
+        ssh.apply_result(conn, did, "bgp", [{"peer_ip": peer, "state": state, "uptime": up, "remote_as": 65001,
+                                             "local_as": 65000, "prefixes": 1}])
+        conn.commit()
+    poll("Idle", "00:10:00")                                   # first poll: a baseline, no event
+    conn.execute("INSERT INTO poll_history (device_id, transport, task, ok, started_at, received_at) VALUES (?, 'ssh', 'bgp', 1, ?, ?)",
+                 (did, when(600), when(600)))
+    conn.commit()
+    poll("Established", "00:03:00")                            # up for 3 minutes, last good poll 10 minutes ago
+    ev = conn.execute("SELECT at, est_at, est_source FROM events WHERE kind = 'bgp_state'").fetchone()
+    need(ev is not None and ev["est_at"] is not None, "a BGP state change with an Up/Down timer must carry est_at", p)
+    if ev is not None and ev["est_at"] is not None:
+        gap = (datetime.strptime(ev["at"], "%Y-%m-%d %H:%M:%S") - datetime.strptime(ev["est_at"], "%Y-%m-%d %H:%M:%S")).total_seconds()
+        need(170 <= gap <= 195, "est_at must be the poll time minus the 3 minute timer, got %s s" % gap, p)
+        need(ev["est_source"] == "BGP Up/Down timer", "est_source must name the timer: %r" % ev["est_source"], p)
+    # A timer older than the last good poll is not about this change (it would have been seen then); junk and 'never' say nothing.
+    for text in ("05:00:00", "never", "junk", None):
+        need(events.est_from_age(conn, did, "bgp", text) is None, "est_from_age(%r) must be None" % (text,), p)
+    need(events.est_from_age(conn, did, "bgp", "00:01:00") is not None, "a timer newer than the last good poll must give an estimate", p)
+    events.emit(conn, did, "interface_down", "warning", "h1 Gi1: down", "up -> down")
+    row = conn.execute("SELECT est_at, est_source FROM events WHERE kind = 'interface_down'").fetchone()
+    need(row["est_at"] is None and row["est_source"] == "", "an event with no timer must have no estimate", p)
+    conn.commit()
+    api = m["appmod"].app.test_client().get("/api/events?hours=24&limit=50").get_json()
+    state = [e for e in api if e["kind"] == "bgp_state"]
+    need(state and state[0]["est_at"] and state[0]["est_at"].endswith("Z") and state[0]["at"] != state[0]["est_at"],
+         "/api/events must give est_at (ISO) beside the unchanged poll time: %r" % (state[:1],), p)
+    need(all(e["est_at"] is None for e in api if e["kind"] == "interface_down"), "/api/events: no timer, no est_at", p)
+    src = read("topo/app/events.py")
+    need("send_command" not in src and "ConnectHandler" not in src, "events.py must not talk to a device", p)
+    page = read("topo/templates/changes.html")
+    need("Occurred (est.)" in page and "estCell(" in page, "changes.html must show the Occurred (est.) column", p)
+
+    # The other two callers: a route that is new (its age) and an IPsec tunnel that is up (its uptime).
+    from app.parsers import ios
+    rt = add_device(conn, "192.0.2.20", "rt")
+    rows = ios.parse_routes(read(SAMPLES + "ios_route_17_3.txt"))
+    ssh.apply_result(conn, rt, "routes", rows)             # first poll: a baseline
+    conn.execute("INSERT INTO poll_history (device_id, transport, task, ok, started_at, received_at) VALUES (?, 'ssh', 'routes', 1, ?, ?)",
+                 (rt, when(600), when(600)))
+    conn.commit()
+    ssh.apply_result(conn, rt, "routes", rows + [dict(rows[0], prefix="198.51.100.0/24", age="00:02:00")])
+    conn.commit()
+    ev = conn.execute("SELECT at, est_at, est_source FROM events WHERE kind = 'routes_changed' AND device_id = ?", (rt,)).fetchone()
+    need(ev is not None and ev["est_at"] is not None and ev["est_source"] == "route age",
+         "a routes_changed event with a new route must carry est_at from the route age: %r" % (tuple(ev) if ev else None,), p)
+    vp = add_device(conn, "192.0.2.21", "vp")
+
+    def tunnel(peer, uptime):
+        return {"name": "Tunnel1", "peer_ip": peer, "interface": "Tunnel1", "local_ip": "198.51.100.1", "vrf": "", "ike_version": "2",
+                "ike_state": "up", "ipsec_state": "up", "status": "up", "state": "UP-ACTIVE", "encryption": "x",
+                "selectors": "", "packets_in": 1, "packets_out": 2, "bytes_in": None, "bytes_out": None, "uptime": uptime}
+    ssh.apply_result(conn, vp, "vpn", [tunnel("198.51.100.2", "00:09:00")])      # baseline
+    conn.execute("INSERT INTO poll_history (device_id, transport, task, ok, started_at, received_at) VALUES (?, 'ssh', 'vpn', 1, ?, ?)",
+                 (vp, when(600), when(600)))
+    conn.commit()
+    ssh.apply_result(conn, vp, "vpn", [tunnel("198.51.100.2", "00:09:00"), tunnel("198.51.100.9", "00:04:00")])
+    conn.commit()
+    ev = conn.execute("SELECT est_at, est_source FROM events WHERE kind = 'vpn_added' AND device_id = ?", (vp,)).fetchone()
+    need(ev is not None and ev["est_at"] is not None and ev["est_source"] == "IPsec SA uptime",
+         "a vpn_added event for an up tunnel must carry est_at from its uptime: %r" % (tuple(ev) if ev else None,), p)
+    conn.close()
+    return p
+
+
+@check("R76-limit", "Recent changes load limit: 1000 by default, set on Settings (500-10000, all or nothing), /api/events never sends more than it")
+def _():
+    # A display setting kept in `settings`; nothing else changes.
+    p = []
+    m, conn = fresh_db()
+    c = m["appmod"].app.test_client()
+    did = add_device(conn, "192.0.2.30", "lim")
+    for i in range(700):
+        conn.execute("INSERT INTO events (at, device_id, kind, severity, subject, detail) VALUES (?, ?, 'interface_down', 'info', ?, '')", (m["db"].sqlite_now(), did, "lim Gi%d: down" % i))
+    conn.commit()
+    need((c.get("/api/settings/events-limit").get_json() or {}).get("limit") == 1000, "the default load limit must be 1000", p)
+    for bad in (499, 10001, "x", True, None, 600.5):
+        r = c.put("/api/settings/events-limit", json={"limit": bad})
+        need(r.status_code == 400, "a limit of %r must be a 400, got %s" % (bad, r.status_code), p)
+    need(c.put("/api/settings/events-limit", data="nope").status_code == 400, "a body that is not JSON must be a 400", p)
+    need((c.get("/api/settings/events-limit").get_json() or {}).get("limit") == 1000, "a refused value must change nothing", p)
+    need(len(c.get("/api/events?hours=24&limit=5000").get_json()) == 700, "with the default 1000, 700 events must all come back", p)
+    need(c.put("/api/settings/events-limit", json={"limit": 500}).status_code == 200, "PUT 500", p)
+    need(len(c.get("/api/events?hours=24&limit=5000").get_json()) == 500, "/api/events must not send more than the set limit", p)
+    need(c.put("/api/settings/events-limit", json={"limit": 10000}).status_code == 200
+         and len(c.get("/api/events?hours=24&limit=5000").get_json()) == 700, "a raised limit must let all 700 through", p)
+    conn.execute("UPDATE settings SET value = 'junk' WHERE key = 'events_load_limit'")
+    conn.commit()
+    need((c.get("/api/settings/events-limit").get_json() or {}).get("limit") == 1000, "a damaged stored value must fall back to 1000", p)
+    conn.execute("UPDATE settings SET value = '50000' WHERE key = 'events_load_limit'")
+    conn.commit()
+    need((c.get("/api/settings/events-limit").get_json() or {}).get("limit") == 1000, "a stored value outside 500-10000 must fall back to 1000", p)
+    need("/api/settings/events-limit" in read("topo/templates/changes.html"), "changes.html must read the limit from Settings", p)
+    need("events-limit" in read("topo/templates/settings.html"), "settings.html must have the load limit field", p)
+    conn.close()
+    return p
+
+
+@check("R77", "poll modes: manual, paused and a fixed pause only change what the poller claims (lock and backoff untouched), a pause ends by itself, one event per change, Collect now is refused while paused")
+def _():
+    # Constraint 59.
+    p = []
+    m, conn = fresh_db()
+    poller = m["poller"]
+
+    class FakePool:
+        def __init__(self):
+            self.ids = []
+
+        def submit(self, fn, did):
+            self.ids.append(did)
+
+    def tick():
+        pool = FakePool()
+        poller._tick(pool)
+        return pool.ids
+
+    def reset(**dev):
+        conn.execute("UPDATE devices SET poll_state = 'idle', poll_requested_at = ?, fail_count = ?, next_poll_at = ?, enabled = 1",
+                     (dev.get("req", ""), dev.get("fail", 0), dev.get("due", "2000-01-01 00:00:00")))
+        conn.commit()
+    a = add_device(conn, "192.0.2.1", "a")
+    need(poller.get_mode(conn) == {"mode": "continuous", "until": ""}, "the default mode must be continuous", p)
+    reset()
+    need(tick() == [a], "continuous must claim a due device", p)
+    # paused: nothing is claimed, a request is left set for after the pause
+    poller.set_mode(conn, "paused")
+    conn.commit()
+    reset(req="2026-01-01 00:00:00")
+    need(tick() == [], "paused must claim nothing, not even a requested device", p)
+    row = conn.execute("SELECT poll_state, poll_requested_at FROM devices WHERE id = ?", (a,)).fetchone()
+    need(row["poll_state"] == "idle" and row["poll_requested_at"] != "", "a pause must leave the device idle with its request set: %r" % (tuple(row),), p)
+    poller.set_mode(conn, "paused")
+    conn.commit()
+    need(conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'poll_mode_changed'").fetchone()[0] == 1,
+         "asking for the mode that is on must not add an event", p)
+    # manual: only a requested, healthy device
+    poller.set_mode(conn, "manual")
+    conn.commit()
+    reset()
+    need(tick() == [], "manual must not claim a device that is only due", p)
+    reset(req="2026-01-01 00:00:00")
+    need(tick() == [a], "manual must claim a requested device", p)
+    reset(req="2026-01-01 00:00:00", fail=2)
+    need(tick() == [], "manual must not bypass the backoff of a failing device (constraint 14)", p)
+    # fixed: nothing claimed, then it ends by itself with one event
+    poller.set_mode(conn, "fixed", 5)
+    conn.commit()
+    reset()
+    need(poller.get_mode(conn)["mode"] == "fixed" and tick() == [], "a fixed pause must claim nothing", p)
+    conn.execute("UPDATE settings SET value = '2000-01-01 00:00:00' WHERE key = ?", (poller.UNTIL_KEY,))
+    conn.commit()
+    before = conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'poll_mode_changed'").fetchone()[0]
+    reset()
+    need(tick() == [a], "a fixed pause that ran out must be continuous again", p)
+    need(conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'poll_mode_changed'").fetchone()[0] == before + 1,
+         "the end of a fixed pause is one event", p)
+    need(conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'poll_mode_changed' AND device_id IS NOT NULL").fetchone()[0] == 0,
+         "a polling mode event belongs to no device", p)
+    # The lock and the backoff are not the mode's business: while paused, a poll asked for by hand (Poll now) still
+    # releases the per-device lock and backs off after a failure, and a good poll clears the failure count.
+    ssh = m["ssh"]
+    poller.set_mode(conn, "paused")
+    conn.commit()
+    real_run = ssh.run_tasks
+
+    def poll_with(fn):
+        ssh.run_tasks = fn
+        conn.execute("UPDATE devices SET poll_state = 'running', fail_count = 0, next_poll_at = '' WHERE id = ?", (a,))
+        conn.commit()
+        try:
+            try:
+                poller._poll_device(a)
+            except RuntimeError:
+                pass   # the collector blew up on purpose: the lock must still be released
+        finally:
+            ssh.run_tasks = real_run
+        return conn.execute("SELECT poll_state, fail_count, next_poll_at FROM devices WHERE id = ?", (a,)).fetchone()
+
+    def boom(*x, **k):
+        raise RuntimeError("collector blew up")
+    row = poll_with(lambda *x, **k: iter([("version", False, "", "no answer", None)]))
+    need(row["poll_state"] == "idle" and row["fail_count"] == 1 and row["next_poll_at"] > m["db"].sqlite_now(),
+         "while paused a failed poll must release the lock and back off: %r" % (tuple(row),), p)
+    row = poll_with(boom)
+    need(row["poll_state"] == "idle" and row["fail_count"] == 1, "while paused a poll that raised must still release the lock: %r" % (tuple(row),), p)
+    row = poll_with(lambda *x, **k: iter([("version", True, "", None, {})]))
+    need(row["poll_state"] == "idle" and row["fail_count"] == 0, "while paused a good poll must clear the failure count: %r" % (tuple(row),), p)
+    poller.set_mode(conn, "continuous")
+    conn.commit()
+    # the API
+    c = m["appmod"].app.test_client()
+    put = lambda body: c.put("/api/poller/mode", json=body)  # noqa: E731
+    need(put({"mode": "nope"}).status_code == 400 and put({"mode": "fixed"}).status_code == 400
+         and put({"mode": "fixed", "minutes": 0}).status_code == 400, "a bad mode or minutes must be a 400", p)
+    b = add_device(conn, "192.0.2.2", "b")
+    conn.execute("UPDATE devices SET fail_count = 2, next_poll_at = '2999-01-01 00:00:00' WHERE id = ?", (b,))
+    conn.execute("UPDATE devices SET enabled = 1, poll_requested_at = '' WHERE id = ?", (a,))
+    conn.commit()
+    need(put({"mode": "paused"}).status_code == 200, "PUT /api/poller/mode paused", p)
+    refused = c.post("/api/poller/collect-now")
+    need(refused.status_code == 409 and (refused.get_json() or {}).get("mode") == "paused" and "T" not in (refused.get_json() or {}).get("error", "T"),
+         "Collect now must be refused while paused, with a text that holds no raw time: %r" % (refused.get_json(),), p)
+    need(conn.execute("SELECT COUNT(*) FROM devices WHERE poll_requested_at != ''").fetchone()[0] == 0, "a refused Collect now must request nothing", p)
+    trig = importlib.import_module("app.syslog_trigger")
+    sc = _syslog_core()
+    trig._last_request.clear()
+    need(trig.maybe_request(conn, sc.parse("<189>Nov 18 10:15:02 R1 %LINK-3-UPDOWN: Interface Gi1, changed state to down", "192.0.2.1"), min_s=30) is None,
+         "a syslog message must not ask for a poll while paused", p)
+    need(put({"mode": "continuous"}).status_code == 200, "PUT /api/poller/mode continuous", p)
+    r = c.post("/api/poller/collect-now")
+    need(r.status_code == 200 and r.get_json() == {"queued": 1, "in_backoff": 1}, "Collect now must queue the healthy device and name the one in backoff: %r" % r.get_json(), p)
+    row = conn.execute("SELECT fail_count, next_poll_at FROM devices WHERE id = ?", (b,)).fetchone()
+    need(tuple(row) == (2, "2999-01-01 00:00:00"), "Collect now must not touch a failing device's backoff: %r" % (tuple(row),), p)
+    st = c.get("/api/poller/status").get_json()
+    need({"mode", "polling_now", "failing", "last_tick_at", "next_tick_at", "poller_running", "ping_enabled", "syslog_enabled"} <= set(st), "/api/poller/status: %r" % sorted(st), p)
+    need("topo_poller_paused" in c.get("/metrics").get_data(as_text=True), "/metrics must have topo_poller_paused", p)
+    conn.close()
     return p
 
 

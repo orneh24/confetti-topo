@@ -53,7 +53,7 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
 - **IPAM.** Every interface address in one list, with overlapping prefixes and duplicate addresses flagged, used and free
   addresses per prefix, and one search box. The prefix table is one row per VRF and network, with the sites, a use bar,
   up / down status, an overlap / duplicate mark, a site filter and a CSV export.
-- **Find.** The search box in the header finds a device, an IP (which interface holds it, and the route each router would use), a
+- **Find.** The search box in the header finds a device, an IP (which interface holds it, and the route each router would use; a **Route lookup** follows a destination hop by hop over the stored routes), a
   prefix, or a MAC (which device owns it, and the switch port that learned it).
 - **Config backup search.** The Backups page lists the latest running-config of every device and searches all of them at once
   ("which routers have `ip ssh version 2`?", or the ones without it), secrets masked.
@@ -68,7 +68,7 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
 - **Reachability.** Every device is pinged every 30 seconds; a router that stops answering is outlined red
   on the graph.
 - **Events.** Neighbor, peer and interface changes, OS changes and devices going unreachable are listed on the
-  dashboard, on each device page and on the Recent changes page (filters, sortable, Before and After states coloured green, yellow or red, a "flapping" mark on anything that changed 3 times within an hour (set on the Settings page), resizable columns). Every table's columns can be resized by dragging a header's edge (double-click to reset), and right-clicking a table offers "Resize (compact)", which shrinks every column to its content.
+  dashboard, on each device page and on the Recent changes page (filters, sortable, Before and After states coloured green, yellow or red, a "flapping" mark on anything that changed 3 times within an hour (set on the Settings page), resizable columns, an "Occurred (est.)" time worked out from the device's own timers, repeats folded into one row with "net unchanged" marked, every filter in the URL with a Copy link, and an auto-refresh picker; how many changes it loads is set on Settings). A **poll bar** under the header sets the polling mode (Continuous, Manual, Paused, or paused for N minutes) and has Collect now. Every table's columns can be resized by dragging a header's edge (double-click to reset), and right-clicking a table offers "Resize (compact)", which shrinks every column to its content.
 - **Device page.** A status strip at the top (ping, poll, sessions, drift, errors, ports down), a Test login button, interfaces, LLDP neighbors, BGP/OSPF sessions and the routing table (filter, "export CSV"). On a switch also VLANs, trunks, the spanning-tree summary and the learned MAC addresses (filter; a MAC that belongs to a known device names it).
 - **Map notes.** A note on any node or link (circuit ID, provider, ticket), shown in its card and in the JSON export.
 - **Name on map.** Right-click a device on the map and choose "Rename on map" to show it under another name, for every viewer. The hostname does not change; an empty name goes back to it.

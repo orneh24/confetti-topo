@@ -44,6 +44,8 @@ def render(conn):
     o = _Out()
     o.sample("topo_up", "confetti-topo is serving requests", "gauge", 1)
     o.sample("topo_poller_running", "the SSH poller thread is alive", "gauge", int(poller.is_running()))
+    o.sample("topo_poller_paused", "scheduled polling is off (manual, paused or a fixed pause)", "gauge",
+             int(poller.get_mode(conn)["mode"] != "continuous"))
     o.sample("topo_reach_running", "the ICMP checker thread is alive", "gauge", int(reach.is_running()))
     o.sample("topo_syslog_listening", "the UDP syslog listener is bound", "gauge", int(syslog_server.is_listening()))
     o.sample("topo_syslog_received_total", "syslog messages stored since start", "counter", syslog_server.stats["received"])

@@ -38,6 +38,10 @@ Ideas only. Nothing here is built until the user picks it.
   would look better.
 - **Real vendor marks** (Fortinet, Arista, Aruba, ...): an unknown vendor now gets a grey letter chip and its name; add a brand mark to `VENDOR_MARKS` and `VENDOR_NAMES` in topology.html when wanted.
 
+## Recent changes, polling and look (follow-ups, 2026-12-01)
+The eight ideas from 2026-12-01 are built (see CLAUDE.md, constraints 58 and 59). Left over:
+- **Occurred (est.)** for more kinds: OSPF has no timer; interface changes could use `show interfaces` last-flap text (not parsed).
+
 ## Platforms
 - **PAN-OS** (XML API) is done and polled on a real PA-VM (11.1); to do: other versions, Panorama, more than the
   default virtual router, and LLDP rows that tell two neighbors with the same port name apart.
@@ -53,3 +57,8 @@ Ideas only. Nothing here is built until the user picks it.
 - **Traffic on PAN-OS and SNMP:** byte counters from `<show><counter><interface>` and IF-MIB `ifHCInOctets`; IOS only today.
 - **Authentication, follow-up:** `TOPO_AUTH_TOKEN` gives one shared token (no users, no TLS). Per-user accounts and HTTPS would be next.
 - **vCenter import**: the API route is ported, it has no page and was never tested against a real vCenter.
+- **Docker version of the app:** a supported container release. A `container/Dockerfile` and `docker-compose.yml` already exist
+  (dev and mock profiles, no OpenRC), but they are not a finished product. To decide first: how it is published (an image
+  registry or build from source), where the database lives (a volume, mode 0600), how syslog UDP 514 and the poller reach the
+  network (host networking or published ports), how the image is updated (replaces `topo-update.sh`), and how backups work.
+  Keep device access read-only (checks R19 and R30), and test on a real Docker host against the lab.

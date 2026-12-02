@@ -5,14 +5,16 @@
 .chg-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
 .chg-filters label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--text-dim); }
 .chg-filters input[type=search] { min-width: 200px; }
-/* Summary tiles over the filtered rows: one coloured edge each, theme variables only. */
-.chg-tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.chg-tile { flex: 0 0 150px; background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
-    border-left: 4px solid var(--tile, var(--gray)); padding: 5px 10px; }
-.chg-tile .k { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
-.chg-tile .v { font-size: 18px; font-weight: 600; line-height: 1.4; }
-.chg-tile .plus { color: var(--green); }
-.chg-tile .minus { color: var(--red); }
+/* The status strip over the filtered rows (static/statusstrip.js): a chip narrows the table to its kind of change. */
+#strip { margin-top: 10px; margin-bottom: 0; }
+.refresh-note { font-size: 11px; color: var(--text-dim); align-self: flex-end; padding-bottom: 3px; }
+.refresh-note.bad { color: var(--red); }
+#fold-note { margin: 0 0 6px; }
+/* Rows of a folded group that was opened: indented under their group row. */
+tr.child td:first-child { padding-left: 22px; }
+tr.child td { color: var(--text-dim); }
+td.est { white-space: nowrap; color: var(--text-dim); }
+.expander { white-space: nowrap; }
 .changes-wrap { display: flex; gap: 12px; align-items: flex-start; }
 .changes-wrap .section { flex: 1 1 auto; min-width: 0; }
 tr.row { cursor: pointer; }
@@ -24,14 +26,10 @@ td.when { white-space: nowrap; }
 /* Every column is as wide as its content; Notes (the last) takes the rest of the row, so there is no extra space after each column. */
 #table th, #table td { width: 1%; white-space: nowrap; }
 #table th:last-child, #table td:last-child { width: auto; white-space: normal; min-width: 200px; }
-#table td:nth-child(5) { white-space: normal; min-width: 150px; max-width: 320px; }   /* a long subject wraps, Notes keeps its room */
+#table td:nth-child(6) { white-space: normal; min-width: 150px; max-width: 320px; }   /* a long subject wraps, Notes keeps its room */
 /* Column widths: static/colresize.js (kept in confetti-topo-changes-columns, data-col-key). */
 td.notes .pill { margin-right: 4px; }
-/* Before / After: a state word is coloured by what it means - green good, yellow warning, red bad. */
-.st { display: inline-block; padding: 0 7px; border-radius: 10px; border: 1px solid currentColor; font-weight: bold; }
-.st-ok { color: var(--green); background: var(--green-bg); }
-.st-warn { color: var(--yellow); background: var(--yellow-bg); }
-.st-bad { color: var(--red); background: var(--red-bg); }
+/* Before / After: a state word is a pill (static/pills.js); n/a is dim text. */
 .st-na { color: var(--text-dim); }
 :root .linklike { display: inline; background: none; border: 0; box-shadow: none; transform: none; border-radius: 0;
     padding: 0; margin: 0; font: inherit; text-transform: none; text-shadow: none; color: var(--blue); text-decoration: underline; cursor: pointer; text-align: left; }
@@ -75,19 +73,29 @@ td.notes .pill { margin-right: 4px; }
                 <label>Severity <select id="f-severity"><option value="">All</option></select></label>
                 <label>Search <input type="search" id="f-q" placeholder="device, interface, peer, value"></label>
                 <label title="Leave out the changes marked flapping (see Settings for the rule)"><input type="checkbox" id="f-noflap"> Hide flapping</label>
-                <label title="One row for each flapping item instead of one row per change; click it to see every change"><input type="checkbox" id="f-fold" checked> Fold flapping</label>
+                <label title="One row for each item (a peer, interface, port) that changed more than once; open a row to see every change"><input type="checkbox" id="f-fold" checked> Fold repeats</label>
+                <label>Refresh
+                    <select id="f-refresh" title="How often this page asks for new changes">
+                        <option value="0">off</option><option value="15" selected>every 15 s</option><option value="30">every 30 s</option>
+                        <option value="60">every minute</option><option value="300">every 5 minutes</option>
+                    </select></label>
+                <span class="refresh-note" id="refresh-left" role="status"></span>
+                <button type="button" class="linklike" onclick="refreshNow()" title="Load the changes again now">refresh now</button>
+                <button type="button" class="linklike" onclick="copyLink()" title="Copy a link to this page with every filter as it is now">copy link</button>
                 <button type="button" class="linklike" onclick="resetFilters()">reset filters</button>
                 <button type="button" class="linklike" onclick="exportCsv()" title="Download the events shown now as a CSV file">export CSV</button>
             </div>
             <div class="hint" id="window-bar" hidden><span id="window-text"></span> <button type="button" class="linklike" onclick="clearWindow()">Clear</button></div>
-            <div class="chg-tiles" id="tiles"></div>
+            <div class="status-strip" id="strip"></div>
         </div>
     </div>
     <div class="changes-wrap">
         <div class="section">
             <div class="section-body">
-                <table data-sortable class="sticky-head" id="table" data-col-key="confetti-topo-changes-columns">
-                    <thead><tr><th>Time (since last change)</th><th>Device</th><th>Type</th><th>Change</th>
+                <div class="hint" id="limit-note" hidden></div>
+                <div class="hint" id="fold-note" hidden></div>
+                <table data-sortable class="sticky-head" id="table" data-col-key="confetti-topo-changes-columns-v2">
+                    <thead><tr><th>Seen by poll (since last change)</th><th title="Estimated from a timer the device reported (BGP Up/Down, IPsec uptime, route age). Empty when no timer says.">Occurred (est.)</th><th>Device</th><th>Type</th><th>Change</th>
                         <th>Subject</th><th>Before</th><th>After</th><th>Notes</th></tr></thead>
                     <tbody id="rows"></tbody>
                 </table>
@@ -111,6 +119,7 @@ td.notes .pill { margin-right: 4px; }
 {% endblock %}
 {% block scripts %}
 <script>
+var LOAD_LIMIT = 1000;    // the most changes /api/events sends in one answer: the Settings value, read in load()
 var events = [];          // newest first; type/change/item/before/after come from the API (events.describe)
 var gaps = {};            // event id -> ms since the same device's previous change (null = none loaded)
 var selectedId = null;
@@ -138,28 +147,36 @@ function ago(ms) {
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // "14:32:05 (23 min)" today, "19 Oct 14:32:05 (2 h)" on another day. The bracket is the gap to that device's previous change.
-function timeCell(e) {
-    var d = new Date(e.at);
+function clock(d) {
     var text = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
     if (d.toDateString() !== new Date().toDateString()) { text = d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + text; }
+    return text;
+}
+function timeCell(e) {
+    var text = clock(new Date(e.at));
     var gap = gaps[e.id];
     return gap === null || gap === undefined ? text : text + ' (' + ago(gap) + ')';
+}
+
+// "Occurred (est.)": when the change probably happened, worked out by the server from a timer the device reported
+// (constraint 58). The poll time stays in the first column; the tooltip names the timer and says how far apart they are.
+function estCell(e) {
+    if (!e.est_at) { return '<td class="est" data-sort="">&ndash;</td>'; }
+    var est = new Date(e.est_at), seen = new Date(e.at);
+    var tip = 'Estimated from the ' + (e.est_source || 'device timer') + '. The poll saw it at ' + seen.toLocaleString() +
+        ', ' + ago(Math.max(0, seen - est)) + ' later.';
+    return '<td class="est" data-sort="' + ctxMenu.attr(e.est_at) + '" title="' + ctxMenu.attr(tip) + '">~' + esc(clock(est)) + '</td>';
 }
 
 function sevClass(sev) { return sev === 'info' ? 'ok' : (sev === 'warning' ? 'running' : 'bad'); }
 function changeClass(c) { return c === 'added' ? 'ok' : (c === 'removed' ? 'bad' : (c === 'changed' ? 'running' : 'idle')); }
 
-// A Before / After value as a coloured word when it is a known state (BGP, OSPF, interface, ping, polling), else plain text.
-var STATE_OK = ['established', 'full', 'up', 'ok', 'answering'];
-var STATE_WARN = ['idle', 'idle (admin)', 'active', 'connect', 'opensent', 'openconfirm', 'init', 'attempt', '2way', '2-way',
-                  'exstart', 'exchange', 'loading', 'down (admin)'];
-var STATE_BAD = ['down', 'failing', 'not answering'];
+// A Before / After value as a state pill (static/pills.js, the same on every page) when it is a known state (BGP, OSPF,
+// interface, ping, polling), else plain text.
 function stateCell(v) {
     if (!v) { return ''; }
-    var k = String(v).toLowerCase().trim();
-    var cls = STATE_OK.indexOf(k) !== -1 ? 'st-ok' : STATE_WARN.indexOf(k) !== -1 ? 'st-warn'
-            : STATE_BAD.indexOf(k) !== -1 ? 'st-bad' : k === 'n/a' ? 'st-na' : '';
-    return cls ? '<span class="st ' + cls + '">' + esc(v) + '</span>' : esc(v);
+    if (String(v).toLowerCase().trim() === 'n/a') { return '<span class="st-na">n/a</span>'; }
+    return isStateWord(v) ? statePill(v) : esc(v);
 }
 
 function deviceName(e) { return e.hostname || (e.device_id ? 'device ' + e.device_id : '-'); }
@@ -237,12 +254,27 @@ function fillFilters() {
     fillSelect('f-severity', pairs(sev));
 }
 
-function visibleEvents() {
+// The chips of the status strip: each narrows the table to one kind of change (one at a time, click again to clear).
+var STRIP = {
+    routes:  { label: 'Routes',            test: function (e) { return e.kind === 'routes_changed'; } },
+    peers:   { label: 'Peers down',        test: function (e) { return /^(bgp|ospf|vpn)_state$/.test(e.kind) && e.severity !== 'info'; } },
+    lldp:    { label: 'LLDP neighbors',    test: function (e) { return /^lldp_neighbor_/.test(e.kind); } },
+    iface:   { label: 'Interface events',  test: function (e) { return e.type === 'Interface'; } },
+    polling: { label: 'Polling events',    test: function (e) { return e.type === 'Polling' || e.type === 'Polling mode'; } },
+    ping:    { label: 'Ping events',       test: function (e) { return e.type === 'Ping'; } },
+};
+var stripKey = '';
+
+// The events the filters let through. `skipStrip` leaves the strip's own chip out, so every chip keeps counting what
+// it would show (otherwise picking one chip would zero the others).
+function visibleEvents(skipStrip) {
     var dev = val('f-device'), type = val('f-type'), change = val('f-change'), sev = val('f-severity');
     var q = val('f-q').trim().toLowerCase();
     var noFlap = document.getElementById('f-noflap').checked;
+    var stripTest = !skipStrip && stripKey && STRIP[stripKey] ? STRIP[stripKey].test : null;
     return events.filter(function (e) {
         if (noFlap && flaps[e.id]) { return false; }
+        if (stripTest && !stripTest(e)) { return false; }
         if (timeWindow) { var at = new Date(e.at).getTime(); if (at <= timeWindow.from || at > timeWindow.to) { return false; } }
         if (dev && String(e.device_id) !== dev) { return false; }
         if (type && e.type !== type) { return false; }
@@ -256,12 +288,60 @@ function visibleEvents() {
     });
 }
 
-// /changes?from=<ms>&to=<ms> (a bar of the Dashboard's activity chart) shows only that time. Anything else is ignored.
+// ---- The address bar holds every filter, so a copied link opens this same view ----------------
+// /changes?hours=168&device=5&type=BGP%20peer&change=&severity=warning&q=&noflap=1&fold=0&refresh=30&strip=peers&from=<ms>&to=<ms>
+// Only a value that is not the default is written. A bad value in a link is ignored, never an error. from/to (a bar of
+// the Dashboard's activity chart) show only that time.
+var HOURS_CHOICES = ['1', '6', '24', '168', '720'];
+var REFRESH_CHOICES = ['0', '15', '30', '60', '300'];
+var REFRESH_DEFAULT = '15';
+
+var urlParams = new URLSearchParams(window.location.search);
 var timeWindow = (function () {
-    var q = new URLSearchParams(window.location.search), from = q.get('from') || '', to = q.get('to') || '';
+    var from = urlParams.get('from') || '', to = urlParams.get('to') || '';
     if (!/^\d{1,15}$/.test(from) || !/^\d{1,15}$/.test(to) || +to <= +from) { return null; }
     return { from: +from, to: +to };
 })();
+
+// A select that is filled from the loaded events has no option for a value from a link yet: add one, fillSelect keeps it.
+function setSelectValue(id, v) {
+    var sel = document.getElementById(id), found = false;
+    for (var i = 0; i < sel.options.length; i++) { if (sel.options[i].value === v) { found = true; } }
+    if (!found) { var o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); }
+    sel.value = v;
+}
+
+function readUrl() {
+    var p = urlParams, v;
+    if (HOURS_CHOICES.indexOf(p.get('hours')) >= 0) { document.getElementById('f-hours').value = p.get('hours'); }
+    ['device', 'type', 'change', 'severity'].forEach(function (k) {
+        v = p.get(k);
+        if (v && v.length <= 100) { setSelectValue('f-' + k, v); }
+    });
+    v = p.get('q');
+    if (v) { document.getElementById('f-q').value = v.slice(0, 200); }
+    if (p.get('noflap') === '1') { document.getElementById('f-noflap').checked = true; }
+    if (p.get('fold') === '0' || p.get('fold') === '1') { document.getElementById('f-fold').checked = p.get('fold') === '1'; }
+    if (REFRESH_CHOICES.indexOf(p.get('refresh')) >= 0) { document.getElementById('f-refresh').value = p.get('refresh'); }
+    if (Object.prototype.hasOwnProperty.call(STRIP, p.get('strip'))) { stripKey = p.get('strip'); }
+}
+
+function writeUrl() {
+    var p = new URLSearchParams();
+    if (val('f-hours') !== '24') { p.set('hours', val('f-hours')); }
+    ['device', 'type', 'change', 'severity'].forEach(function (k) { if (val('f-' + k)) { p.set(k, val('f-' + k)); } });
+    if (val('f-q').trim()) { p.set('q', val('f-q').trim()); }
+    if (document.getElementById('f-noflap').checked) { p.set('noflap', '1'); }
+    if (!document.getElementById('f-fold').checked) { p.set('fold', '0'); }
+    if (val('f-refresh') !== REFRESH_DEFAULT) { p.set('refresh', val('f-refresh')); }
+    if (stripKey) { p.set('strip', stripKey); }
+    if (timeWindow) { p.set('from', timeWindow.from); p.set('to', timeWindow.to); }
+    var qs = p.toString();
+    window.history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
+}
+
+function copyLink() { writeUrl(); ctxMenu.copy(window.location.href); }
+
 function showWindow() {
     var bar = document.getElementById('window-bar');
     bar.hidden = !timeWindow;
@@ -271,7 +351,6 @@ function showWindow() {
 }
 function dropWindow() {
     timeWindow = null;
-    window.history.replaceState(null, '', window.location.pathname);
     showWindow();
 }
 function clearWindow() { dropWindow(); render(); }
@@ -286,10 +365,10 @@ function exportCsv() {
         if (/^[=+\-@\t\r]/.test(v)) { v = "'" + v; }
         return '"' + v.replace(/"/g, '""') + '"';
     }
-    var head = ['time', 'device', 'severity', 'type', 'change', 'item', 'before', 'after', 'detail'];
+    var head = ['time', 'occurred_est', 'occurred_est_source', 'device', 'severity', 'type', 'change', 'item', 'before', 'after', 'detail'];
     var lines = [head.join(',')];
     visibleEvents().forEach(function (e) {
-        lines.push([e.at, deviceName(e), e.severity, e.type, e.change, e.item, e.before, e.after, e.detail].map(cell).join(','));
+        lines.push([e.at, e.est_at || '', e.est_source || '', deviceName(e), e.severity, e.type, e.change, e.item, e.before, e.after, e.detail].map(cell).join(','));
     });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n') + '\r\n'], { type: 'text/csv' }));
@@ -303,18 +382,17 @@ function exportCsv() {
 function resetFilters() {
     ['f-device', 'f-type', 'f-change', 'f-severity', 'f-q'].forEach(function (id) { document.getElementById(id).value = ''; });
     document.getElementById('f-noflap').checked = false;
+    stripKey = '';
     dropWindow();
     if (val('f-hours') !== '24') { document.getElementById('f-hours').value = '24'; load(); } else { render(); }
 }
 
-// ---- Summary tiles --------------------------------------------------------------
-function plusMinus(p, m) {
-    return '<span class="plus">+' + p + '</span> <span class="minus">&minus;' + m + '</span>';
-}
-
+// ---- Status strip ---------------------------------------------------------------
+// Counts over the filtered rows (all filters except the strip's own), each chip a filter for its kind of change.
 function count(list, fn) { return list.filter(fn).length; }
 
-function renderTiles(list) {
+function renderStrip() {
+    var list = visibleEvents(true);
     var rp = 0, rm = 0;
     list.forEach(function (e) {
         var m = e.kind === 'routes_changed' && /^\+(\d+) -(\d+)$/.exec(e.item || '');
@@ -332,40 +410,82 @@ function renderTiles(list) {
     var devs = {};
     list.forEach(function (e) { if (e.device_id !== null) { devs[e.device_id] = true; } });
     function n(x) { return x ? String(x) : 'none'; }
-    var tiles = [
-        ['Routes', '--blue', plusMinus(rp, rm)],
-        ['Peers down', '--red', esc(n(peersDown))],
-        ['LLDP neighbors', '--purple', plusMinus(count(list, function (e) { return e.kind === 'lldp_neighbor_added'; }),
-                                               count(list, function (e) { return e.kind === 'lldp_neighbor_removed'; }))],
-        ['Interface events', '--cyan', esc(n(count(list, function (e) { return e.type === 'Interface'; })))],
-        ['Polling events', '--yellow', esc(n(count(list, function (e) { return e.type === 'Polling'; })))],
-        ['Ping events', '--yellow', esc(n(count(list, function (e) { return e.type === 'Ping'; })))],
-        ['Devices affected', '--green', esc(n(Object.keys(devs).length))],
-        ['Last change', '--gray', esc(list.length ? ago(Date.now() - new Date(list[0].at).getTime()) + ' ago' : 'none')],
+    function pm(p, m) { return '+' + p + ' −' + m; }
+    function pick(key) { return function () { stripKey = stripKey === key ? '' : key; render(); }; }
+    function chip(key, text, cls, title) {
+        return { label: STRIP[key].label, text: text, cls: cls, on: stripKey === key, onClick: pick(key),
+                 title: (stripKey === key ? 'Click to show all changes again. ' : 'Click to show only these. ') + (title || '') };
+    }
+    var iface = count(list, STRIP.iface.test), polling = count(list, STRIP.polling.test), ping = count(list, STRIP.ping.test);
+    var chips = [
+        chip('routes', pm(rp, rm), 'idle', 'Routes added and removed, summed over the events shown'),
+        chip('peers', n(peersDown), peersDown ? 'bad' : 'ok', 'BGP, OSPF and IPsec peers whose newest change in view is not up'),
+        chip('lldp', pm(count(list, function (e) { return e.kind === 'lldp_neighbor_added'; }),
+                        count(list, function (e) { return e.kind === 'lldp_neighbor_removed'; })), 'idle', 'LLDP neighbors added and removed'),
+        chip('iface', n(iface), iface ? 'running' : 'ok'),
+        chip('polling', n(polling), polling ? 'running' : 'ok', 'A device that stopped or started answering polls, and polling mode changes'),
+        chip('ping', n(ping), ping ? 'running' : 'ok'),
+        { label: 'Devices affected', text: n(Object.keys(devs).length), cls: 'idle', plain: true },
+        { label: 'Last change', text: list.length ? ago(Date.now() - new Date(list[0].at).getTime()) + ' ago' : 'none', cls: 'idle', plain: true },
     ];
-    document.getElementById('tiles').innerHTML = tiles.map(function (t) {
-        return '<div class="chg-tile" style="--tile: var(' + t[1] + ')"><div class="k">' + esc(t[0]) +
-            '</div><div class="v">' + t[2] + '</div></div>';
-    }).join('');
+    statusStrip.render(document.getElementById('strip'), chips);
 }
 
 // ---- Table ----------------------------------------------------------------------
-// Fold flapping: every change of a flapping item (device + type + item) becomes one row, at the place of its newest change.
-// Clicking it opens the newest change in the details pane, which then lists them all (fillPane).
+// Fold repeats: every change of one item (device + type + item: a peer, interface, port) that changed more than once in
+// view becomes one row, at the place of its newest change. "N changes" opens its changes under it; clicking the row
+// opens the newest in the details pane, which then lists them all (fillPane). A group that ended where it began
+// (the oldest change's Before is the newest change's After) says "net unchanged".
 function foldOn() { return document.getElementById('f-fold').checked; }
-function foldKey(e) { return flaps[e.id] && e.item ? e.device_id + '|' + e.type + '|' + e.item : ''; }
+function groupKey(e) { return e.item && e.device_id !== null ? e.device_id + '|' + e.type + '|' + e.item : ''; }
 var SEV_ORDER = { info: 0, warning: 1, critical: 2 };
+var expanded = {};   // group key -> true while its changes are shown under it (this page only, nothing saved)
 
-function foldRow(group) {
+// {key: [events, newest first]} for every item that changed at least twice in `list`.
+function buildGroups(list) {
+    var all = {}, out = {};
+    list.forEach(function (e) { var k = groupKey(e); if (k) { (all[k] = all[k] || []).push(e); } });
+    Object.keys(all).forEach(function (k) { if (all[k].length > 1) { out[k] = all[k]; } });
+    return out;
+}
+
+function netUnchanged(group) {
+    var before = group[group.length - 1].before, after = group[0].after;
+    return !!before && before !== 'n/a' && before === after;
+}
+
+function rowHtml(e, cls, extra) {
+    var note = noteText(e);
+    return '<tr class="row' + (cls ? ' ' + cls : '') + (e.id === selectedId ? ' selected' : '') + '" data-ctx="event" data-id="' + e.id +
+        '" data-dev="' + (e.device_id === null ? '' : e.device_id) + '">' +
+        '<td class="when" data-sort="' + ctxMenu.attr(e.at) + '" title="' + esc(new Date(e.at).toLocaleString()) + '">' + esc(timeCell(e)) + '</td>' +
+        estCell(e) +
+        '<td>' + esc(deviceName(e)) + '</td>' +
+        '<td>' + esc(e.type) + '</td>' +
+        '<td>' + (e.change ? '<span class="pill ' + changeClass(e.change) + '">' + esc(e.change) + '</span>' : '') + (extra || '') + '</td>' +
+        '<td><button type="button" class="linklike" data-id="' + e.id + '">' + esc(subjectText(e)) + '</button></td>' +
+        '<td>' + stateCell(e.before) + '</td>' +
+        '<td>' + stateCell(e.after) + '</td>' +
+        '<td class="notes"><span class="pill ' + sevClass(e.severity) + '">' + esc(e.severity) + '</span>' + flapPill(e) + esc(note) + '</td></tr>';
+}
+
+function foldRow(key, group) {
     var first = group[0], oldest = group[group.length - 1], sev = first.severity;
     group.forEach(function (g) { if ((SEV_ORDER[g.severity] || 0) > (SEV_ORDER[sev] || 0)) { sev = g.severity; } });
     var span = new Date(oldest.at).toLocaleTimeString() + ' to ' + new Date(first.at).toLocaleTimeString();
+    var flapping = group.some(function (g) { return flaps[g.id]; });
+    var open = !!expanded[key];
+    var label = (flapping ? 'flapped ×' : '×') + group.length;
     return '<tr class="row fold' + (first.id === selectedId ? ' selected' : '') + '" data-ctx="event" data-id="' + first.id +
-        '" data-dev="' + (first.device_id === null ? '' : first.device_id) + '">' +
+        '" data-dev="' + (first.device_id === null ? '' : first.device_id) + '" data-group="' + ctxMenu.attr(key) + '">' +
         '<td class="when" data-sort="' + ctxMenu.attr(first.at) + '" title="' + esc(new Date(first.at).toLocaleString()) + '">' + esc(timeCell(first)) + '</td>' +
+        estCell(first) +
         '<td>' + esc(deviceName(first)) + '</td>' +
         '<td>' + esc(first.type) + '</td>' +
-        '<td><span class="pill running">flapped &times;' + group.length + '</span></td>' +
+        '<td><button type="button" class="linklike expander" data-group="' + ctxMenu.attr(key) + '" aria-expanded="' + open + '" title="' +
+            (open ? 'Hide' : 'Show') + ' each of the ' + group.length + ' changes">' + (open ? '▾ ' : '▸ ') + group.length + ' changes</button> ' +
+            '<span class="pill ' + (flapping ? 'running' : 'idle') + '">' + esc(label) + '</span>' +
+            (netUnchanged(group) ? ' <span class="pill ok" title="The first change in view began at ' + ctxMenu.attr(oldest.before) + ' and the last one ended there again">net unchanged</span>' : '') + '</td>' +
         '<td><button type="button" class="linklike" data-id="' + first.id + '">' + esc(subjectText(first)) + '</button></td>' +
         '<td>' + stateCell(oldest.before) + '</td>' +
         '<td>' + stateCell(first.after) + '</td>' +
@@ -376,36 +496,41 @@ function foldRow(group) {
 function render() {
     var list = visibleEvents();
     var html = '';
-    var groups = {}, folding = foldOn(), rowCount = 0;
-    if (folding) {
-        list.forEach(function (e) { var k = foldKey(e); if (k) { (groups[k] = groups[k] || []).push(e); } });
-    }
+    var folding = foldOn(), groups = folding ? buildGroups(list) : {}, rowCount = 0;
     for (var i = 0; i < list.length; i++) {
         var e = list[i];
-        var fk = folding ? foldKey(e) : '';
-        if (fk) {
-            if (groups[fk][0] === e) { html += foldRow(groups[fk]); rowCount++; }
+        var gk = folding ? groupKey(e) : '';
+        if (gk && groups[gk]) {
+            if (groups[gk][0] === e) {
+                html += foldRow(gk, groups[gk]); rowCount++;
+                if (expanded[gk]) { groups[gk].forEach(function (g) { html += rowHtml(g, 'child'); rowCount++; }); }
+            }
             continue;
         }
         rowCount++;
-        var note = noteText(e);
-        html += '<tr class="row' + (e.id === selectedId ? ' selected' : '') + '" data-ctx="event" data-id="' + e.id +
-            '" data-dev="' + (e.device_id === null ? '' : e.device_id) + '">' +
-            '<td class="when" data-sort="' + ctxMenu.attr(e.at) + '" title="' + esc(new Date(e.at).toLocaleString()) + '">' + esc(timeCell(e)) + '</td>' +
-            '<td>' + esc(deviceName(e)) + '</td>' +
-            '<td>' + esc(e.type) + '</td>' +
-            '<td>' + (e.change ? '<span class="pill ' + changeClass(e.change) + '">' + esc(e.change) + '</span>' : '') + '</td>' +
-            '<td><button type="button" class="linklike" data-id="' + e.id + '">' + esc(subjectText(e)) + '</button></td>' +
-            '<td>' + stateCell(e.before) + '</td>' +
-            '<td>' + stateCell(e.after) + '</td>' +
-            '<td class="notes"><span class="pill ' + sevClass(e.severity) + '">' + esc(e.severity) + '</span>' + flapPill(e) + esc(note) + '</td></tr>';
+        html += rowHtml(e);
     }
     document.getElementById('rows').innerHTML = html;
     document.getElementById('empty').style.display = list.length ? 'none' : 'block';
     document.getElementById('count-note').textContent = (list.length === events.length
         ? events.length + ' changes' : list.length + ' of ' + events.length + ' changes') +
         (rowCount !== list.length ? ' in ' + rowCount + ' rows' : '');
-    renderTiles(list);
+    // "N rows stand for M changes": said once, above the table, whenever folding hides rows.
+    var note = document.getElementById('fold-note'), folded = Object.keys(groups).length;
+    var standing = list.length - Object.keys(groups).reduce(function (s, k) { return s + groups[k].length; }, 0) + folded;
+    note.hidden = !folded;
+    if (folded) {
+        note.textContent = standing + ' rows stand for ' + list.length + ' changes (' + folded + ' item' + (folded === 1 ? '' : 's') +
+            ' changed more than once). Open "N changes" on a row to see each one, or untick Fold repeats.';
+    }
+    // The server sends at most LOAD_LIMIT changes per window: say so, or the counts above look complete when they are not.
+    var lim = document.getElementById('limit-note');
+    lim.hidden = events.length < LOAD_LIMIT;
+    if (!lim.hidden) {
+        lim.innerHTML = 'Only the newest ' + Number(LOAD_LIMIT) + ' changes of this window are loaded, so older ones and the counts above are cut off. Pick a shorter window, or raise the limit on <a href="/settings">Settings</a>.';
+    }
+    renderStrip();
+    writeUrl();
     setTimeout(reband, 0);   // after tablesort.js has put the rows back in the chosen order
 }
 
@@ -452,20 +577,60 @@ function flapPill(e) {
         ' min (Settings: ' + flapRule.count + ' changes within ' + flapRule.window_min + ' min)">flapping</span>';
 }
 
+// ---- Refresh --------------------------------------------------------------------
+// The picker sets how often load() runs; the note beside it counts down to the next one, says when the page was last
+// updated and, if the last request failed, that the rows may be old. It waits while the details pane is open (the row
+// under the viewer's eyes must not move) or the tab is hidden, and runs at once when that ends and a refresh is due.
+var lastLoadAt = 0, loadFailed = false, loading = false, nextRefreshAt = 0;
+function refreshMs() { return parseInt(val('f-refresh'), 10) * 1000; }
+function scheduleRefresh() { nextRefreshAt = refreshMs() ? Date.now() + refreshMs() : 0; tickRefresh(); }
+function refreshNow() { load(); }
+function tickRefresh() {
+    var el = document.getElementById('refresh-left'), ms = refreshMs(), parts = [];
+    if (lastLoadAt) { parts.push('updated ' + clock(new Date(lastLoadAt))); }
+    el.classList.toggle('bad', loadFailed);
+    if (loadFailed) { parts.push('last refresh failed, rows may be old'); }
+    if (ms && !loading) {
+        if (document.hidden) { parts.push('paused while this tab is hidden'); }
+        else if (selectedId !== null) { parts.push('paused while details are open'); }
+        else {
+            var left = Math.ceil((nextRefreshAt - Date.now()) / 1000);
+            if (left <= 0) { load(); return; }
+            parts.push('next in ' + left + ' s');
+        }
+    }
+    el.textContent = parts.join(' · ');
+}
+
 function load() {
-    Promise.all([
-        fetch('/api/events?hours=' + encodeURIComponent(val('f-hours')) + '&limit=1000').then(function (r) { return r.json(); }),
+    if (loading) { return Promise.resolve(); }   // a second click while one runs does nothing
+    loading = true;
+    // The load limit is a Settings option; asked on every load so a change there applies at the next refresh. 1000 if it cannot be read.
+    return fetch('/api/settings/events-limit').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+      .then(function (l) { if (l && l.limit) { LOAD_LIMIT = l.limit; } })
+      .then(function () { return Promise.all([
+        fetch('/api/events?hours=' + encodeURIComponent(val('f-hours')) + '&limit=' + LOAD_LIMIT).then(function (r) {
+            if (!r.ok) { throw new Error('events ' + r.status); }
+            return r.json();
+        }),
         fetch('/api/settings/flap-display').then(function (r) { return r.ok ? r.json() : flapRule; }).catch(function () { return flapRule; }),
-    ]).then(function (res) {
+      ]); }).then(function (res) {
         var list = res[0];
         flapRule = res[1];
         // Newest first by time (the API orders by id, which is the same on real data).
         events = list.sort(function (a, b) { return new Date(b.at) - new Date(a.at) || b.id - a.id; });
+        loadFailed = false;
+        lastLoadAt = Date.now();
         computeGaps();
         computeFlaps();
         fillFilters();
         render();
         if (selectedId !== null) { if (selectedEvent()) { fillPane(selectedEvent()); } else { closePane(); } }
+    }).catch(function () {
+        loadFailed = true;   // keep what is on screen, say it may be old
+    }).then(function () {
+        loading = false;
+        scheduleRefresh();
     });
 }
 
@@ -484,7 +649,8 @@ function fillPane(e) {
     document.getElementById('ep-sub').textContent = deviceName(e);
     var info = document.getElementById('ep-info');
     info.textContent = '';
-    addRow(info, 'time', new Date(e.at).toLocaleString());
+    addRow(info, 'seen by poll', new Date(e.at).toLocaleString());
+    if (e.est_at) { addRow(info, 'occurred (est.)', new Date(e.est_at).toLocaleString() + ' (from the ' + (e.est_source || 'device timer') + ')'); }
     addRow(info, 'device', deviceName(e));
     addRow(info, 'type', e.type);
     if (e.change) { addRow(info, 'change', e.change); }
@@ -498,9 +664,10 @@ function fillPane(e) {
     addRow(info, 'kind', e.kind);
     addRow(info, 'event id', e.id);
     var detail = e.detail || '(none)';
-    var fk = foldOn() ? foldKey(e) : '';
-    if (fk) {   // a folded row: every change of this item, newest first
-        var all = visibleEvents().filter(function (x) { return foldKey(x) === fk; });
+    var fk = foldOn() ? groupKey(e) : '';
+    var all = fk ? buildGroups(visibleEvents())[fk] : null;
+    if (all) {   // a folded row: every change of this item, newest first
+        if (netUnchanged(all)) { detail += '\n\nNet unchanged: it began at ' + all[all.length - 1].before + ' and ended there again.'; }
         detail += '\n\nAll ' + all.length + ' changes shown for this item:\n' + all.slice(0, 100).map(function (x) {
             return new Date(x.at).toLocaleString() + '  ' + (x.before && x.after ? x.before + ' -> ' + x.after : (x.detail || '').split('\n')[0]);
         }).join('\n') + (all.length > 100 ? '\n... and ' + (all.length - 100) + ' older' : '');
@@ -534,16 +701,37 @@ document.getElementById('f-hours').addEventListener('change', load);
 });
 document.getElementById('f-q').addEventListener('input', render);
 document.getElementById('f-noflap').addEventListener('change', render);
+// What the viewer chose last time (this browser) is the start; a link's own values win over it (readUrl, below).
 try { document.getElementById('f-fold').checked = localStorage.getItem('confetti-topo-changes-fold') !== '0'; } catch (e) { /* default: folded */ }
+try {
+    var savedRefresh = localStorage.getItem('confetti-topo-changes-refresh');
+    if (REFRESH_CHOICES.indexOf(savedRefresh) >= 0) { document.getElementById('f-refresh').value = savedRefresh; }
+} catch (e) { /* default: every 15 s */ }
 document.getElementById('f-fold').addEventListener('change', function () {
     try { localStorage.setItem('confetti-topo-changes-fold', this.checked ? '1' : '0'); } catch (e) { /* not remembered */ }
     render();
     if (selectedId !== null && selectedEvent()) { fillPane(selectedEvent()); }
 });
-document.querySelector('#table thead').addEventListener('click', function () { setTimeout(reband, 0); });
+document.getElementById('f-refresh').addEventListener('change', function () {
+    try { localStorage.setItem('confetti-topo-changes-refresh', this.value); } catch (e) { /* not remembered */ }
+    scheduleRefresh();
+    writeUrl();
+});
+// A sorted table sorts the rows an opened group put under its row away from it, so sorting closes every group.
+document.querySelector('#table thead').addEventListener('click', function () {
+    expanded = {};
+    render();
+});
 
 var rowsBody = document.getElementById('rows');
 rowsBody.addEventListener('click', function (ev) {
+    var ex = ev.target.closest('.expander');
+    if (ex) {
+        var key = ex.getAttribute('data-group');
+        expanded[key] = !expanded[key];
+        render();
+        return;
+    }
     var tr = ev.target.closest('tr.row');
     if (tr) { selectEvent(parseInt(tr.getAttribute('data-id'), 10)); }
 });
@@ -572,7 +760,8 @@ document.documentElement.setAttribute('data-ctx', 'page');
 ctxMenu.register('page', function (el, ev) {
     if (ev.target.closest('.header, .side-nav, .taskbar, .dos-menubar, .dos-fkeys, .dos-help, .page-footer')) { return null; }
     return { title: 'Recent changes', items: [
-        { label: 'Refresh now', action: load },
+        { label: 'Refresh now', action: refreshNow },
+        { label: 'Copy link to this view', action: copyLink },
         { label: 'Reset filters', action: resetFilters },
         { label: 'Close details', action: closePane, disabled: selectedId === null },
     ] };
@@ -585,12 +774,15 @@ document.addEventListener('keydown', function (ev) {
     if (!m || m.style.display !== 'block') { closePane(); }
 }, true);
 
-// A time older than 23 h needs a longer window than the default, so that its first changes are loaded.
+readUrl();
+// A time older than 23 h needs a longer window than the default, so that its first changes are loaded (never a shorter one than the link asked for).
 if (timeWindow && Date.now() - timeWindow.from > 23 * 3600000) {
-    document.getElementById('f-hours').value = Date.now() - timeWindow.from > 167 * 3600000 ? '720' : '168';
+    var needed = Date.now() - timeWindow.from > 167 * 3600000 ? '720' : '168';
+    if (HOURS_CHOICES.indexOf(needed) > HOURS_CHOICES.indexOf(val('f-hours'))) { document.getElementById('f-hours').value = needed; }
 }
 showWindow();
 load();
-setInterval(load, 15000);
+setInterval(tickRefresh, 1000);   // the countdown, and the refresh itself when it is due
+document.addEventListener('visibilitychange', tickRefresh);
 </script>
 {% endblock %}

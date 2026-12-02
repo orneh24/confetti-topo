@@ -224,6 +224,30 @@ table.sticky-head th { position: sticky; top: 0; z-index: 2; background: var(--b
 .chip-btn.on { border-color: var(--blue); color: var(--blue); font-weight: 600; }
 .chip-btn.bad { border-color: var(--red); }
 .chip-btn .n { color: var(--text-dim); margin-left: 4px; }
+/* The one-line status strip (static/statusstrip.js): a chip per thing that can be wrong. A link goes to a box, a button sets a filter. */
+.status-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.status-strip .chip { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--border);
+    background: var(--bg-card); color: var(--text); text-decoration: none; font-size: 12px; font-family: inherit; cursor: pointer; }
+.status-strip .chip:hover { background: var(--bg-hover); }
+.status-strip span.chip, .status-strip span.chip:hover { cursor: default; background: var(--bg-card); }
+.status-strip .chip.on { border-color: var(--blue); }
+.status-strip .chip .k { color: var(--text-dim); }
+.status-strip .chip.on .k { color: var(--blue); font-weight: 600; }
+/* The poll bar under the header on every page except the full-height ones (static/pollbar.js): mode, Collect now, last poll,
+   countdown, collector health. A paused or fixed mode turns it yellow so a stopped poller is never missed. */
+.pollbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 3px 24px; font-size: 11px;
+    color: var(--text-dim); background: var(--bg-card); border-bottom: 1px solid var(--border-soft); }
+body.full-height .pollbar { display: none; }
+.pollbar select, .pollbar input, .pollbar button { font-size: 11px; padding: 1px 6px; }
+.pollbar input[type=number] { width: 54px; }
+.pollbar .pb-item b { color: var(--text); font-weight: 600; }
+.pollbar .pb-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; background: var(--gray); }
+.pollbar .pb-dot.ok { background: var(--green); }
+.pollbar .pb-dot.bad { background: var(--red); }
+.pollbar .pb-dot.off { background: transparent; box-shadow: inset 0 0 0 1px var(--gray); }
+.pollbar.stopped { background: var(--yellow-bg); color: var(--yellow); border-bottom-color: var(--yellow); }
+.pollbar.stopped .pb-item b { color: var(--yellow); }
+.pollbar .pb-msg { margin-left: auto; }
 /* A group heading row inside a table body (Devices by site, IPAM by site). Click folds the rows below it. */
 tr.grp > td { background: var(--bg-hover); font-weight: 600; cursor: pointer; user-select: none; border-top: 1px solid var(--border); }
 tr.grp .grp-sum { font-weight: 400; color: var(--text-dim); margin-left: 8px; }

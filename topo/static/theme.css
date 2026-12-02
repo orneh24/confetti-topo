@@ -210,10 +210,12 @@
 :root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th:nth-child(4n+2) { background: #67e0ef; }
 :root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th:nth-child(4n+3) { background: #b79cff; }
 :root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th:nth-child(4n+4) { background: #ff9a9a; }
-/* Summary tiles (Recent changes, Modern layout): a bold border, the coloured left edge stays. */
-:root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) .chg-tile {
-    border-width: 2px; border-left-width: 6px;
-}
+/* A header that static/pills.js has sorted into a column group (data-grp) takes its group's colour on every table, so the
+   same kind of column looks the same everywhere: who/what (yellow), state (cyan), when (lavender), detail (coral). */
+:root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th[data-grp="id"] { background: #ffe14d; }
+:root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th[data-grp="state"] { background: #67e0ef; }
+:root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th[data-grp="time"] { background: #b79cff; }
+:root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) th[data-grp="detail"] { background: #ff9a9a; }
 :root[data-theme="rainbow"]:not(:is([data-layout="retro95"], [data-layout="msdos"])) .kpi {
     border: 2px solid var(--border);
 }

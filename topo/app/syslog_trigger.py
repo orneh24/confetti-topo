@@ -62,6 +62,11 @@ def maybe_request(conn, rec, min_s=None):
     if device_id is None:
         return None
     min_s = config.SYSLOG_TRIGGER_MIN_S if min_s is None else min_s
+    from . import poller   # late: poller imports a lot, and this module is loaded early
+    mode = poller.get_mode(conn)["mode"]
+    conn.commit()   # get_mode may have ended a fixed pause (an event)
+    if not poller.requests_allowed(mode):
+        return None   # paused: nothing may ask for a poll (constraint 59)
     with _lock:
         now = time.monotonic()
         if now - _last_request.get(device_id, -min_s - 1) < min_s:

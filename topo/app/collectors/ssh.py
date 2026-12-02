@@ -371,11 +371,15 @@ def _apply_adjacencies(conn, device_id, proto, parsed, now):
             seen.add(row["peer_ip"])
             before = old.get(row["peer_ip"])
             subject = "{} {} peer {}: ".format(host, proto.upper(), row["peer_ip"])
+            # BGP's Up/Down timer says how long the peer has been in its state: that is when it changed.
+            est = events.est_from_age(conn, device_id, proto, row.get("uptime")) if proto == "bgp" else None
             if before is None:
-                events.emit(conn, device_id, proto + "_peer_added", "info", subject + row["state"])
+                events.emit(conn, device_id, proto + "_peer_added", "info", subject + row["state"],
+                            est_at=est, est_source="BGP Up/Down timer")
             elif before != row["state"]:
                 events.emit(conn, device_id, proto + "_state", "info" if row["state"] == up else "warning",
-                            subject + row["state"], "{} -> {}".format(before, row["state"]))
+                            subject + row["state"], "{} -> {}".format(before, row["state"]),
+                            est_at=est, est_source="BGP Up/Down timer")
             if proto == "bgp" and before is not None:
                 prev = old_rows[row["peer_ip"]]
                 kind = flap.changed(prev["state"], prev["uptime"], row["state"], row.get("uptime"))
@@ -383,7 +387,8 @@ def _apply_adjacencies(conn, device_id, proto, parsed, now):
                     flap.record(conn, device_id, row["peer_ip"], kind)
                 if kind == "reset":
                     events.emit(conn, device_id, "bgp_reset", "warning", subject + "session reset",
-                                "{} -> {}".format(prev["uptime"], row.get("uptime")))
+                                "{} -> {}".format(prev["uptime"], row.get("uptime")),
+                                est_at=est, est_source="BGP Up/Down timer")
                 n = flap.count(conn, device_id, row["peer_ip"])
                 now_flapping = n >= config.FLAP_COUNT
                 flapping[row["peer_ip"]] = 1 if now_flapping else 0
@@ -434,9 +439,14 @@ def _apply_routes(conn, device_id, parsed, now):
         if old != new:
             lines = (["+ {} {}".format(v, p) for v, p in sorted(new - old)]
                      + ["- {} {}".format(v, p) for v, p in sorted(old - new)])
+            # The youngest age among the added routes is when the table last gained one. A removal alone has no timer.
+            ages = [(flap.uptime_seconds(r["age"]), r["age"]) for r in rib
+                    if (r["vrf"], r["prefix"]) in new - old and flap.uptime_seconds(r["age"]) is not None]
+            est = events.est_from_age(conn, device_id, "routes", min(ages)[1]) if ages else None
             events.emit(conn, device_id, "routes_changed", "info",
                         "{}: routes +{} -{}".format(_hostname(conn, device_id), len(new - old), len(old - new)),
-                        "\n".join(lines[:20]) + ("\n..." if len(lines) > 20 else ""))
+                        "\n".join(lines[:20]) + ("\n..." if len(lines) > 20 else ""),
+                        est_at=est, est_source="route age")
     for r in parsed:
         conn.execute(
             """INSERT INTO routes (device_id, vrf, kind, prefix, protocol, next_hop, interface,
@@ -472,12 +482,15 @@ def _apply_vpn(conn, device_id, parsed, now):
         def subject(key, tail):
             return "{}: VPN tunnel {} to {}{}".format(host, key[0], key[1], tail)
         for key, t in new.items():
+            # IOS reports how long an up tunnel has been up; a down tunnel has no timer, PAN-OS reports none.
+            est = events.est_from_age(conn, device_id, "vpn", t.get("uptime")) if t["status"] == "up" else None
             if key not in old:
                 events.emit(conn, device_id, "vpn_added", "info" if t["status"] == "up" else "warning",
-                            subject(key, ": " + t["status"]))
+                            subject(key, ": " + t["status"]), est_at=est, est_source="IPsec SA uptime")
             elif old[key] != t["status"]:
                 events.emit(conn, device_id, "vpn_state", "info" if t["status"] == "up" else "warning",
-                            subject(key, ": " + t["status"]), "{} -> {}".format(old[key], t["status"]))
+                            subject(key, ": " + t["status"]), "{} -> {}".format(old[key], t["status"]),
+                            est_at=est, est_source="IPsec SA uptime")
         for key in old:
             if key not in new:
                 events.emit(conn, device_id, "vpn_removed", "warning", subject(key, " removed"))

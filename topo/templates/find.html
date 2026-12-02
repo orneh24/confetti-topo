@@ -15,6 +15,21 @@
                 learned it. Built from what the poller already read; nothing is asked of a device.</div>
         </div>
     </div>
+    <div class="section" id="route-section">
+        <div class="section-header"><span>Route lookup</span></div>
+        <div class="section-body">
+            <form id="route-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <label>From <select id="route-device" aria-label="Source device"></select></label>
+                <label>To <input type="text" id="route-ip" placeholder="destination IP, e.g. 10.103.0.12" size="22" aria-label="Destination IP"></label>
+                <label>VRF <input type="text" id="route-vrf" value="default" size="10" aria-label="VRF"></label>
+                <button type="submit" class="primary">Follow the route</button>
+                <span class="hint" id="route-msg"></span>
+            </form>
+            <div class="hint" style="margin-top:8px">Follows the destination hop by hop over the routing tables the poller stored: the most specific
+                route on each device, then the device that holds that next hop. Equal-cost routes branch. Nothing is asked of a device.</div>
+            <div id="route-result"></div>
+        </div>
+    </div>
     <div id="results"></div>
     <div class="empty" id="find-empty" style="display:none">nothing found</div>
 </div>
@@ -37,11 +52,9 @@ var KINDS = { ip: 'an IP address', prefix: 'a prefix', mac: 'a MAC address', tex
 function cell(col, row) {
     var v = row[col];
     if (col === 'device' && row.device_id) { return '<a href="/devices/' + row.device_id + '">' + esc(v) + '</a>'; }
-    if (col === 'status' || col === 'state') {
-        var good = v === 'up' || v === 'Established' || v === 'FULL';
-        return v ? '<span class="pill ' + (good ? 'ok' : 'bad') + '">' + esc(v) + '</span>' : '';
-    }
+    if (col === 'status' || col === 'state') { return statePill(v); }
     if (col === 'last_seen' && v) { return esc(new Date(v).toLocaleString()); }
+    if (col === 'result' && v) { return statePill(/^delivered/.test(v) ? 'ok' : (/^left|^to /.test(v) ? 'unknown' : 'down'), '', v); }
     return esc(v);
 }
 
@@ -66,6 +79,48 @@ function run(q) {
         document.getElementById('find-empty').style.display = html ? 'none' : 'block';
     });
 }
+
+// ---- Route lookup (GET /api/route-lookup): read-only, query time only.
+var ROUTE_COLS = ['device', 'vrf', 'prefix', 'protocol', 'next_hop', 'interface', 'result'];
+function followRoute() {
+    var dev = document.getElementById('route-device').value, ip = document.getElementById('route-ip').value.trim();
+    var vrf = document.getElementById('route-vrf').value.trim() || 'default';
+    var msg = document.getElementById('route-msg'), box = document.getElementById('route-result');
+    if (!dev || !ip) { msg.textContent = 'pick a device and type an address'; return; }
+    msg.textContent = 'following...';
+    fetch('/api/route-lookup?device_id=' + encodeURIComponent(dev) + '&ip=' + encodeURIComponent(ip) + '&vrf=' + encodeURIComponent(vrf))
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+            if (!res.ok) { msg.textContent = res.j.error || 'failed'; box.innerHTML = ''; return; }
+            var p = res.j.paths, html = '';
+            msg.textContent = p.length + ' path' + (p.length === 1 ? '' : 's') + (res.j.truncated ? ' (more equal-cost paths not followed)' : '');
+            p.forEach(function (path, i) {
+                var ok = path.result === 'delivered';
+                html += '<div style="margin-top:10px"><b>Path ' + (i + 1) + '</b> ' +
+                    '<span class="pill ' + (ok ? 'ok' : (path.result === 'left the lab' ? 'idle' : 'bad')) + '">' + esc(path.result) + '</span>' +
+                    '<table data-sortable-off class="striped compact"><thead><tr><th>#</th>' +
+                    ROUTE_COLS.map(function (c) { return '<th>' + esc(LABELS[c] || (c === 'result' ? 'Then' : c)) + '</th>'; }).join('') +
+                    '</tr></thead><tbody>' + path.hops.map(function (h, n) {
+                        return '<tr><td>' + (n + 1) + '</td>' + ROUTE_COLS.map(function (c) { return '<td>' + cell(c, h) + '</td>'; }).join('') + '</tr>';
+                    }).join('') + '</tbody></table></div>';
+            });
+            box.innerHTML = html;
+        }).catch(function () { msg.textContent = 'request failed'; });
+}
+document.getElementById('route-form').addEventListener('submit', function (ev) { ev.preventDefault(); followRoute(); });
+fetch('/api/devices').then(function (r) { return r.json(); }).then(function (list) {
+    var sel = document.getElementById('route-device');
+    list.sort(function (a, b) { return String(a.hostname).localeCompare(String(b.hostname), undefined, { numeric: true }); });
+    sel.innerHTML = list.filter(function (d) { return d.role !== 'node'; }).map(function (d) {
+        return '<option value="' + d.id + '">' + esc(d.hostname) + '</option>';
+    }).join('');
+    // /find?route=<device id>[,<ip>] (the topology's right-click menu) picks the device, and with an address runs it.
+    var m = /^(\d{1,9})(?:,([0-9a-fA-F:.]{2,45}))?$/.exec(new URLSearchParams(window.location.search).get('route') || '');
+    if (m) {
+        sel.value = m[1];
+        if (m[2]) { document.getElementById('route-ip').value = m[2]; followRoute(); } else { document.getElementById('route-ip').focus(); }
+    }
+});
 
 run(document.getElementById('find-q').value.trim());
 </script>

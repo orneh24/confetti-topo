@@ -7,15 +7,39 @@ it describes does.
 """
 
 import re
+from datetime import datetime, timedelta, timezone
 
 from . import db
+from . import flap
 
 
-def emit(conn, device_id, kind, severity, subject, detail=""):
+def emit(conn, device_id, kind, severity, subject, detail="", est_at=None, est_source=""):
+    """Write one event in the caller's transaction. est_at is an optional estimate of when the change really
+    happened (constraint 58); `at` stays the time the poll saw it."""
     conn.execute(
-        "INSERT INTO events (at, device_id, kind, severity, subject, detail) VALUES (?, ?, ?, ?, ?, ?)",
-        (db.sqlite_now(), device_id, kind, severity, subject, detail),
+        "INSERT INTO events (at, device_id, kind, severity, subject, detail, est_at, est_source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (db.sqlite_now(), device_id, kind, severity, subject, detail,
+         est_at if est_at else None, est_source if est_at else ""),
     )
+
+
+def est_from_age(conn, device_id, task, age_text):
+    """'Occurred (est.)' from a timer the device reported (BGP Up/Down, IPsec uptime, route age): now minus the
+    timer, as 'YYYY-MM-DD HH:MM:SS'. None when the text is not a timer, or when the result is older than this
+    task's last good poll (a change that old would have been seen then, so the timer is not about this change).
+    Reads only; never asks a device."""
+    secs = flap.uptime_seconds(age_text)
+    if secs is None or (age_text or "").strip() == "never":
+        return None
+    est = datetime.now(timezone.utc) - timedelta(seconds=secs)
+    last = conn.execute(
+        "SELECT MAX(received_at) FROM poll_history WHERE device_id = ? AND task = ? AND ok = 1",
+        (device_id, task)).fetchone()[0]
+    est_s = est.strftime("%Y-%m-%d %H:%M:%S")
+    if last and est_s < last:
+        return None
+    return est_s
 
 
 def is_baseline(conn, device_id, task):
@@ -107,6 +131,9 @@ def describe(kind, subject, detail, hostname):
         down = kind == "ping_down"
         out.update(type="Ping", change="changed", item=m.group(1) if m else "",
                    before="answering" if down else "not answering", after="not answering" if down else "answering")
+    elif kind == "poll_mode_changed":
+        # Not about one device (device_id is NULL): the server's polling mode.
+        out.update(type="Polling mode", change="changed", item="all devices", before=before, after=after)
     elif kind == "device_discovered":
         out.update(type="Discovery", change="added", item=subject)
     return out

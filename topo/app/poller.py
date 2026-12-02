@@ -12,6 +12,7 @@ the piece that matters (the dashboard/API staying responsive).
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
 from . import config
 from . import db
@@ -28,10 +29,59 @@ from .collectors import ssh as ssh_collector
 _thread = None
 _running = threading.Event()
 _start_lock = threading.Lock()
+last_tick_at = 0.0   # epoch seconds of the last finished tick, and when the next one is due (pollbar countdown)
+next_tick_at = 0.0
+
+# Poll mode (constraint 59): continuous = the normal schedule; manual = no scheduled polls, only a requested one
+# (Collect now, a syslog trigger); paused = nothing is claimed; fixed = paused until `poll_mode_until`, then continuous.
+MODES = ("continuous", "manual", "paused", "fixed")
+MODE_KEY = "poll_mode"
+UNTIL_KEY = "poll_mode_until"
 
 
 def is_running():
     return _running.is_set()
+
+
+def get_mode(conn):
+    """{'mode', 'until'}. A fixed pause whose time has passed turns back into continuous here, with one
+    poll_mode_changed event, in the caller's connection (the caller commits)."""
+    mode = db.get_setting(conn, MODE_KEY) or "continuous"
+    until = db.get_setting(conn, UNTIL_KEY) or ""
+    if mode not in MODES:
+        mode = "continuous"
+    if mode == "fixed" and (not until or until <= db.sqlite_now()):
+        _write_mode(conn, "continuous", "", "pause ended")
+        mode, until = "continuous", ""
+    return {"mode": mode, "until": until if mode == "fixed" else ""}
+
+
+def _write_mode(conn, mode, until, why):
+    before = db.get_setting(conn, MODE_KEY) or "continuous"
+    db.set_setting(conn, MODE_KEY, mode)
+    db.set_setting(conn, UNTIL_KEY, until)
+    events.emit(conn, None, "poll_mode_changed", "info" if mode == "continuous" else "warning",
+                "Polling mode: {} ({})".format(mode, why), "{} -> {}".format(before, mode))
+
+
+def set_mode(conn, mode, minutes=None):
+    """Switch the poll mode. One event per real change; asking for the current mode changes nothing."""
+    cur = get_mode(conn)
+    until = ""
+    if mode == "fixed":
+        until = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    if cur["mode"] == mode and cur["until"] == until:
+        return cur
+    _write_mode(conn, mode, until, "for {} min".format(minutes) if mode == "fixed" else "by hand")
+    return get_mode(conn)
+
+
+def scheduled_allowed(mode):
+    return mode == "continuous"
+
+
+def requests_allowed(mode):
+    return mode in ("continuous", "manual")
 
 
 def start():
@@ -63,6 +113,7 @@ def _loop():
     except Exception:
         pass
     executor = ThreadPoolExecutor(max_workers=config.POLL_WORKERS)
+    global last_tick_at, next_tick_at
     try:
         while True:
             try:
@@ -71,6 +122,8 @@ def _loop():
                 # A bug in one tick's scheduling must not end the poller —
                 # the next tick gets another chance.
                 pass
+            last_tick_at = time.time()
+            next_tick_at = last_tick_at + config.POLL_TICK_S
             time.sleep(config.POLL_TICK_S)
     finally:
         _running.clear()
@@ -83,13 +136,23 @@ def _tick(executor):
     conn = db.connect()
     try:
         now = db.sqlite_now()
+        mode = get_mode(conn)["mode"]
+        # The mode only decides what is claimed. The 'running' lock, its release and the backoff are untouched
+        # (constraint 14); a request left set while paused is answered after the pause.
+        args = []
+        if scheduled_allowed(mode):
+            due = "(next_poll_at = '' OR next_poll_at <= ? OR (poll_requested_at != '' AND fail_count = 0))"
+            args.append(now)
+        elif requests_allowed(mode):
+            due = "(poll_requested_at != '' AND fail_count = 0)"
+        else:
+            due = "0"
         rows = conn.execute(
             """SELECT id FROM devices
                WHERE enabled = 1 AND poll_state = 'idle' AND (role != 'node' OR platform = 'confetti_node')
-                 AND (next_poll_at = '' OR next_poll_at <= ?
-                      OR (poll_requested_at != '' AND fail_count = 0))
+                 AND """ + due + """
                LIMIT ?""",
-            (now, config.POLL_WORKERS * 2),
+            args + [config.POLL_WORKERS * 2],
         ).fetchall()
         device_ids = [r["id"] for r in rows]
         if device_ids:
