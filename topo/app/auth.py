@@ -48,8 +48,18 @@ def allowed():
     return bool(cookie) and _same(cookie, _digest(token))
 
 
+def _foreign_write():
+    """A write that a browser sent from another site's page (constraint 60). Only browsers send Origin."""
+    origin = request.headers.get("Origin")
+    return (request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None
+            and urllib.parse.urlsplit(origin).netloc != request.host)
+
+
 def check():
-    """before_request: let the request through, answer 401 (API, metrics) or send a page to /login."""
+    """before_request: refuse another site's write; then let the request through, answer 401 (API, metrics) or
+    send a page to /login."""
+    if _foreign_write():
+        return jsonify({"error": "request from another site refused"}), 403
     if not config.AUTH_TOKEN or request.path in OPEN_PATHS or request.path.startswith(OPEN_PREFIXES):
         return None
     if allowed():

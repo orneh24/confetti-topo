@@ -131,6 +131,13 @@ def check(path):
 def restore(upload_path):
     """Replace the live database's content with the uploaded one. Returns {devices, saved_as}."""
     devices = check(upload_path)
+    conn = db.connect()
+    try:
+        # A poll in flight would write its device's rows into whatever has that id in the restored database.
+        if conn.execute("SELECT 1 FROM devices WHERE poll_state = 'running'").fetchone():
+            raise RestoreError("a poll is running; try again in a minute")
+    finally:
+        conn.close()
     saved = make("topo-pre-restore")
     src = _open(upload_path, read_only=True)
     dst = db.connect()

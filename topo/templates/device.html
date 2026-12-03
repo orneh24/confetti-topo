@@ -971,6 +971,7 @@ function pollNow() {
     fetch('/api/devices/' + deviceId + '/poll', { method: 'POST' }).then(function (r) {
         return r.json();
     }).then(function (data) {
+        if (data.error) { msg.textContent = data.error; btn.disabled = false; return; }
         var summary = [];
         for (var task in data.results) {
             if (data.results.hasOwnProperty(task)) {

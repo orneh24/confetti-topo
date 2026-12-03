@@ -9,6 +9,7 @@ confetti-traffic's rule that a missing background service must never take down
 the piece that matters (the dashboard/API staying responsive).
 """
 
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -118,10 +119,10 @@ def _loop():
         while True:
             try:
                 _tick(executor)
-            except Exception:
+            except Exception as exc:
                 # A bug in one tick's scheduling must not end the poller —
                 # the next tick gets another chance.
-                pass
+                sys.stderr.write("[poller] tick failed: {!r}\n".format(exc))
             last_tick_at = time.time()
             next_tick_at = last_tick_at + config.POLL_TICK_S
             time.sleep(config.POLL_TICK_S)
@@ -244,7 +245,7 @@ def _poll_device(device_id, force=False):
             run = collector.run_tasks(dict(device), creds, wanted)
         else:
             run = collector.run_tasks(dict(device), creds)
-        for task, ok, output, error, parsed in run:
+        for task, ok, _output, error, parsed in run:
             if ok:
                 try:
                     ssh_collector.apply_result(conn, device_id, task, parsed)
@@ -264,7 +265,7 @@ def _poll_device(device_id, force=False):
                 """INSERT INTO poll_history
                        (device_id, transport, task, ok, error, output, started_at, received_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (device_id, transport, task, 1 if ok else 0, error, (output or "")[:20000], started, received),
+                (device_id, transport, task, 1 if ok else 0, error, "", started, received),   # raw output: never read, holds configs
             )
             unsupported = not ok and (error or "").startswith(pollerr.UNSUPPORTED)
             _save_status(conn, device_id, task, "ok" if ok else "unsupported" if unsupported else "failed",

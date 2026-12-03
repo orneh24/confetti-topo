@@ -80,6 +80,8 @@ there means a parse failure, not a router with no interfaces; `lldp`, `bgp` and 
 result ("LLDP is not enabled" is a real answer). The per-device `'running'` lock is always released in a
 `finally`, and `poller.start()` resets any `'running'` rows left by a server that stopped mid-poll.
 
+`poll_history.output` is left empty (nothing read it, and it held unmasked configs).
+
 **The latest result of each task** is kept in `task_status` (one row per device and task: `ok` / `failed` / `unsupported`,
 the reason, when it was last asked and last ok; rows of tasks no longer asked for are removed). `GET /api/devices/<id>` returns
 it as `tasks`; both it and `GET /api/devices` give `failed_tasks`. A poll where only some tasks fail keeps `fail_count` 0 (no backoff, no
@@ -503,7 +505,7 @@ There is no Packer template: topo is installed once per environment, so the buil
 | Path | Route | Notes |
 |---|---|---|
 | Manual | `POST /api/devices` | Operator-entered, from the Devices page |
-| Subnet sweep | `POST /api/discover/sweep` | TCP connect to port 22 only (a firewall with SSH off must be added by hand or seed file) — coarse on purpose; the poller's own `version` task does real identification next cycle |
+| Subnet sweep | `POST /api/discover/sweep` | IPv4, at most /20. TCP connect to port 22 only (a firewall with SSH off must be added by hand or seed file) — coarse on purpose; the poller's own `version` task does real identification next cycle |
 | YAML seed file | `POST /api/discover/seedfile` | `seed/devices.yaml.sample` shows the shape |
 | confetti-traffic import | `POST /api/discover/confetti` (typed URL) or `POST /api/discover/traffic` (the URL saved in Settings; Settings can also re-import on a timer, `GET\|PUT /api/settings/traffic-import`) | `GET <hub_url>/endpoints`, imported as `role='node'`, `vendor='alpine'`, `platform='confetti_node'` — managed through the hub, never SSH-polled. `site` is the endpoint's `group_name`, which is confetti-traffic's *effective* group: a group set on its dashboard overrides what the node registers, so an override changes `site` on the next import |
 | LLDP crawl | `POST /api/lldp/adopt` | A neighbor with an unknown management IP, added inventory-only (polling off) |
@@ -602,7 +604,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
   service is the current mitigation).
 - **The API is unauthenticated unless `TOPO_AUTH_TOKEN` is set** (`app/auth.py`, constraint 18), same trust model as
   the siblings; do not expose it either way. A sweep CIDR or a
-  confetti-traffic URL given to the API makes the server connect there.
+  confetti-traffic URL given to the API makes the server connect there. A browser on another site cannot write to the API
+  (constraint 60); a sweep is IPv4 and at most /20.
 - **Keep code simplistic to avoid over-engineering.** A network engineer reading this at 2am should be able
   to follow it without decoding an abstraction.
 
@@ -882,6 +885,11 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     with `fail_count = 0`, is a 409 while paused or fixed, and never clears a backoff; the syslog trigger is silent while paused or fixed;
     per-device Poll now still works. Checked by R77.
 
+60. **A write sent from another site's page is refused.** `auth.check()` answers 403 to any method but GET, HEAD and OPTIONS whose
+    `Origin` host is not the request's `Host`, with or without a token: the JSON routes accept any Content-Type, so a foreign page
+    could otherwise write with no preflight. A request with no `Origin` (curl, a script, a device's GET) is untouched. A reverse proxy
+    in front must keep the `Host` header. Checked by R78.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -909,7 +917,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the DOS Blue link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-the next constraint (60) takes `R78`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); the next constraint (61) takes `R79`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

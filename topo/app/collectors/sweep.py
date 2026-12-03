@@ -17,6 +17,7 @@ from .. import identity
 SWEEP_PORT = 22
 SWEEP_TIMEOUT_S = 1.0
 SWEEP_WORKERS = 32
+SWEEP_MAX_ADDRESSES = 4096   # /20; every address is probed, so a mistyped prefix must not run for days
 
 
 def _probe(ip):
@@ -38,6 +39,8 @@ def sweep(conn, cidr):
     Returns (found_ips, device_ids, conflicts). Caller commits.
     """
     network = ipaddress.ip_network(cidr, strict=False)
+    if network.version != 4 or network.num_addresses > SWEEP_MAX_ADDRESSES:
+        raise ValueError("{} cannot be swept: IPv4 only, /20 or smaller".format(network))
     hosts = list(network.hosts()) if network.num_addresses > 2 else [network.network_address]
 
     found = []

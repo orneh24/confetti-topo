@@ -51,7 +51,7 @@ those two columns to NULL, so its neighbors become ghosts again.
 - `GET|POST /api/devices` — POST goes through `identity.ingest`
 - `GET|PUT|DELETE /api/devices/<id>` — PUT is an authoritative operator edit (bypasses the ladder, records new
   `serial`/`mgmt_ip`/`hostname` as aliases; a value another device owns comes back in `alias_warnings`)
-- `POST /api/devices/<id>/poll` — synchronous, inline on the request thread; asks every task, also one marked not supported.
+- `POST /api/devices/<id>/poll` — synchronous, inline on the request thread; asks every task, also one marked not supported. 409 while a poll of that device is already running.
   A result with `unsupported: true` is not a failure (constraint 43)
 - Both device GETs add `failed_tasks`; `GET /api/devices/<id>` also adds `tasks` (`task`, `state` ok/failed/unsupported, `error`,
   `at`, `last_ok_at`; table `task_status`)

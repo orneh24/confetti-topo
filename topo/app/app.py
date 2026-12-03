@@ -8,6 +8,7 @@ only the @app.route wiring for it.
 
 import json
 import os
+import tempfile
 import shutil
 import subprocess
 import time
@@ -420,6 +421,10 @@ def api_add_device():
     if not candidates:
         return jsonify({"error": "at least one of serial, vmuuid, mgmt_ip, hostname is required"}), 400
 
+    interval = data.get("poll_interval_s")
+    if interval is not None and not _valid_interval(interval):
+        return jsonify({"error": INTERVAL_ERROR}), 400
+
     fields = {k: data.get(k) for k in identity.DEVICE_FIELDS}
     conn = db.get_db()
     try:
@@ -432,11 +437,8 @@ def api_add_device():
             "resolve": "POST /api/devices/<survivor_id>/merge with {\"loser_id\": <id>}",
         }), 409
 
-    if "poll_interval_s" in data and data["poll_interval_s"]:
-        conn.execute(
-            "UPDATE devices SET poll_interval_s = ? WHERE id = ?",
-            (int(data["poll_interval_s"]), device_id),
-        )
+    if interval is not None:
+        conn.execute("UPDATE devices SET poll_interval_s = ? WHERE id = ?", (interval, device_id))
     conn.commit()
 
     row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
@@ -1045,7 +1047,8 @@ def api_backup_restore():
     f = request.files.get("file")
     if not f:
         return jsonify({"error": "send the database as the multipart field 'file'"}), 400
-    tmp = os.path.join(backup.backup_dir(), "upload-{}.tmp".format(os.getpid()))
+    fd, tmp = tempfile.mkstemp(prefix="upload-", suffix=".tmp", dir=backup.backup_dir())
+    os.close(fd)
     try:
         f.save(tmp)
         result = backup.restore(tmp)
@@ -1205,8 +1208,11 @@ def api_poll_device_now(device_id):
     if dev["role"] == "node" and dev["platform"] != "confetti_node":
         return jsonify({"error": "this node is not polled: only a node imported from a Confetti Traffic hub (platform confetti_node) is"}), 400
 
-    conn.execute("UPDATE devices SET poll_state = 'running' WHERE id = ?", (device_id,))
+    # The per-device lock: claim only an idle device, so this never polls beside the scheduled poll (constraint 14).
+    claimed = conn.execute("UPDATE devices SET poll_state = 'running' WHERE id = ? AND poll_state = 'idle'", (device_id,))
     conn.commit()
+    if not claimed.rowcount:
+        return jsonify({"error": "a poll of this device is already running"}), 409
     # poll_now opens its own connection (it can run from the poller thread
     # pool too), so this request's db.get_db() connection must not be held
     # across it — commit above releases the lock this thread was holding.
@@ -1217,6 +1223,12 @@ def api_poll_device_now(device_id):
 
 
 DEVICE_EDITABLE = identity.DEVICE_FIELDS + ("enabled", "poll_interval_s", "template_name")
+INTERVAL_ERROR = "poll_interval_s must be a whole number of seconds, 30 or more"
+
+
+def _valid_interval(value):
+    # Anything else breaks the next_poll_at sum in poller._finish and leaves the device 'running'.
+    return type(value) is int and 30 <= value <= 10 ** 7
 
 
 @app.route("/api/devices/<int:device_id>", methods=["PUT"])
@@ -1234,6 +1246,8 @@ def api_update_device(device_id):
     updates = {k: data[k] for k in DEVICE_EDITABLE if k in data}
     if not updates:
         return jsonify({"error": "no editable fields in body", "editable": list(DEVICE_EDITABLE)}), 400
+    if "poll_interval_s" in updates and not _valid_interval(updates["poll_interval_s"]):
+        return jsonify({"error": INTERVAL_ERROR}), 400
 
     conn = db.get_db()
     if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():

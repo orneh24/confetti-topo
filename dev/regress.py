@@ -421,6 +421,15 @@ def _():
     try:
         sweep.sweep(conn, "192.0.2.5/32")
         sweep.sweep(conn, "192.0.2.6/32")
+        probed = []
+        sweep._probe = probed.append
+        for big in ("10.0.0.0/19", "10.0.0.0/8", "2001:db8::/120"):
+            try:
+                sweep.sweep(conn, big)
+                p.append("a sweep of %s was not refused" % big)
+            except ValueError:
+                pass
+        need(not probed, "a refused sweep still probed %d address(es)" % len(probed), p)
     finally:
         sweep._probe = real_probe
     conn.commit()
@@ -789,6 +798,28 @@ def _():
         except RuntimeError:
             pass
         need(state() == ("idle", 1), "a crash inside a poll did not release the lock and count a failure: %r" % (state(),), p)
+
+        c = m["appmod"].app.test_client()
+        ssh.run_tasks = lambda *a, **k: iter([("version", True, "RAW-OUTPUT", None, {})])
+        conn.execute("UPDATE devices SET poll_state = 'running' WHERE id = ?", (did,))
+        conn.commit()
+        r = c.post("/api/devices/%d/poll" % did)
+        need(r.status_code == 409 and state()[0] == "running",
+             "Poll now polled a device that is already being polled: %r %r" % (r.status_code, state()), p)
+        conn.execute("UPDATE devices SET poll_state = 'idle' WHERE id = ?", (did,))
+        conn.commit()
+        r = c.post("/api/devices/%d/poll" % did)
+        need(r.status_code == 200 and state() == ("idle", 0), "Poll now on an idle device: %r %r" % (r.status_code, state()), p)
+        out = [x[0] for x in conn.execute("SELECT output FROM poll_history WHERE device_id = ?", (did,))]
+        need(out and not any(out), "raw device output is stored in poll_history again: %r" % out, p)
+        for bad in ("300s", None, 5, True, 10 ** 12):
+            r = c.put("/api/devices/%d" % did, json={"poll_interval_s": bad})
+            need(r.status_code == 400, "PUT poll_interval_s=%r answered %d" % (bad, r.status_code), p)
+        r = c.post("/api/devices", json={"mgmt_ip": "192.0.2.77", "poll_interval_s": "x"})
+        need(r.status_code == 400, "POST poll_interval_s='x' answered %d" % r.status_code, p)
+        need(c.put("/api/devices/%d" % did, json={"poll_interval_s": 60}).status_code == 200, "a valid interval was refused", p)
+        got = conn.execute("SELECT poll_interval_s FROM devices WHERE id = ?", (did,)).fetchone()[0]
+        need(got == 60, "stored poll_interval_s is %r" % got, p)
     finally:
         ssh.run_tasks, poller._tick = real_run, real_tick
     conn.close()
@@ -1772,6 +1803,16 @@ def _():
     need(wrong.status_code == 400, "a database without a devices table was not refused", p)
     conn = m["db"].connect()
     need(conn.execute("SELECT hostname FROM devices").fetchone()[0] == "after", "a refused restore changed the live data", p)
+    conn.execute("UPDATE devices SET poll_state = 'running'")
+    conn.commit()
+    conn.close()
+    with open(good, "rb") as f:
+        busy = c.post("/api/backup/restore", data={"file": (io.BytesIO(f.read()), "g.db")}, content_type="multipart/form-data")
+    need(busy.status_code == 400, "a restore while a poll runs was not refused (%d)" % busy.status_code, p)
+    conn = m["db"].connect()
+    need(conn.execute("SELECT hostname FROM devices").fetchone()[0] == "after", "a restore during a poll changed the live data", p)
+    conn.execute("UPDATE devices SET poll_state = 'idle'")
+    conn.commit()
     conn.close()
     with open(good, "rb") as f:
         ok = c.post("/api/backup/restore", data={"file": (io.BytesIO(f.read()), "g.db")}, content_type="multipart/form-data")
@@ -4334,6 +4375,35 @@ def _():
     need({"mode", "polling_now", "failing", "last_tick_at", "next_tick_at", "poller_running", "ping_enabled", "syslog_enabled"} <= set(st), "/api/poller/status: %r" % sorted(st), p)
     need("topo_poller_paused" in c.get("/metrics").get_data(as_text=True), "/metrics must have topo_poller_paused", p)
     conn.close()
+    return p
+
+
+@check("R78", "a write sent from another site's page is refused (403), with and without a token; same-origin, no-Origin and GET requests are not")
+def _():
+    # Constraint 60.
+    p = []
+    m, conn = fresh_db()
+    conn.close()
+    c = m["appmod"].app.test_client()
+    evil = {"Origin": "http://evil.example"}
+    for origin in ("http://evil.example", "null", "http://localhost:9999"):
+        r = c.post("/api/discover/sweep", data='{"cidr": "x"}', content_type="text/plain", headers={"Origin": origin})
+        need(r.status_code == 403, "POST with Origin %s answered %d" % (origin, r.status_code), p)
+    for method, path in (("put", "/api/settings/links"), ("delete", "/api/topology/positions"), ("post", "/api/backup/restore")):
+        r = getattr(c, method)(path, headers=evil)
+        need(r.status_code == 403, "%s %s from another site answered %d" % (method.upper(), path, r.status_code), p)
+    for headers in ({"Origin": "http://localhost"}, {}):
+        r = c.post("/api/discover/sweep", json={}, headers=headers)
+        need(r.status_code == 400, "a same-origin or script POST was stopped: %r answered %d" % (headers, r.status_code), p)
+    need(c.get("/api/health", headers=evil).status_code == 200, "a GET with a foreign Origin was refused", p)
+    cfg = m["config"]
+    old = cfg.AUTH_TOKEN
+    cfg.AUTH_TOKEN = "r78-token"
+    try:
+        r = c.post("/api/discover/sweep", json={}, headers=dict(evil, Authorization="Bearer r78-token"))
+        need(r.status_code == 403, "with a token set, another site's POST answered %d" % r.status_code, p)
+    finally:
+        cfg.AUTH_TOKEN = old
     return p
 
 

@@ -41,7 +41,7 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
   router when exactly one router owns that address. Peers outside your lab stay ghosts. Two optional switches on
   the Settings page (off by default) also match an LLDP neighbor's chassis ID to a device's management MAC
   (PAN-OS reports it) or its system name to a hostname, for neighbors that advertise no known management IP.
-- **Devices.** Add routers by hand, by a subnet sweep (SSH port scan), from a YAML seed file, or import the
+- **Devices.** Add routers by hand, by a subnet sweep (SSH port scan, IPv4, at most /20), from a YAML seed file, or import the
   test nodes from confetti-traffic; an imported node is managed through its hub (no login, nothing sent to the node): its up/down state,
   build, subnet and the switch port it is plugged into (its own LLDP report) show on the map. The same router seen by two sources lands on one device. When the
   identifiers disagree (the same IP now answers with a different serial), it raises a conflict instead of
