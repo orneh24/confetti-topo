@@ -37,7 +37,7 @@ PORT = free_port()
 BASE = "http://127.0.0.1:{}".format(PORT)
 SIZE = {"width": 1280, "height": 1000}
 
-THEMES = ["light", "monokai", "dark", "rainbow"]      # themes.png, in order
+THEMES = ["light", "terminal", "dark", "rainbow"]      # themes.png, in order
 LAYOUTS = ["classic", "modern", "retro95", "msdos", "msdos:green"]        # layouts.png, in order ("layout:variant")
 TOUR = ["/", "/devices", "/devices/1", "/changes", "/topology", "/conflicts"]
 

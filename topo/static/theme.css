@@ -55,33 +55,6 @@
     --blue:      #0969da;
     --cyan:      #0b7a75;
 }
-/* Monokai -- military green: olive drab backgrounds, Monokai accents */
-:root[data-theme="monokai"] {
-    --bg:        #22261a;
-    --bg-card:   #2b3021;
-    --bg-hover:  #363d29;
-    --bg-muted:  #363d29;
-    --bg-code:   #1a1d14;
-    --stripe:    #394030;
-    --border:    #4b5337;
-    --border-soft: #363d29;
-    --badge-bg:  #2f3a22;
-    --badge-border: #5b6b3a;
-    --text:      #f8f8f2;
-    --text-dim:  #bcc0a2;
-    --green:     #a6e22e;
-    --green-bg:  #33401c;
-    --red:       #f92672;
-    --red-bg:    #4a1f33;
-    --yellow:    #e6db74;
-    --purple:    #ae81ff;
-    --orange:    #fd971f;
-    --pink:      #ff9ecb;
-    --yellow-bg: #44402a;
-    --gray:      #5e664a;
-    --blue:      #66d9ef;
-    --cyan:      #66d9ef;
-}
 /* Terminal green — mostly one hue by design; red and amber stay distinct so failures still read */
 :root[data-theme="terminal"] {
     --bg:        #050805;

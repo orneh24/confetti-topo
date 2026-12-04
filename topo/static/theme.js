@@ -7,7 +7,6 @@
 var THEMES = [
     ['dark', 'Dark'],
     ['light', 'Light'],
-    ['monokai', 'Monokai'],
     ['terminal', 'Terminal green'],
     ['rainbow', 'Rainbow'],
 ];

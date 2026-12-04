@@ -83,7 +83,7 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
 
 ![Compare: an older map against the live one, with added, gone and changed devices and links highlighted](docs/img/compare.png)
 
-![The dashboard in four themes: Light, Monokai, Dark and Rainbow](docs/img/themes.png)
+![The dashboard in four themes: Light, Terminal green, Dark and Rainbow](docs/img/themes.png)
 
 ![The dashboard in four layouts: Classic, Modern, Retro 95 and MS-DOS (blue, and the Neon Green variant)](docs/img/layouts.png)
 
