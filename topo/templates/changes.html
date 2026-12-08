@@ -27,8 +27,10 @@ td.when { white-space: nowrap; }
 #table th, #table td { width: 1%; white-space: nowrap; }
 #table th:last-child, #table td:last-child { width: auto; white-space: normal; min-width: 200px; }
 #table td:nth-child(6) { white-space: normal; min-width: 150px; max-width: 320px; }   /* a long subject wraps, Notes keeps its room */
+#table td:nth-child(6) button { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-align: left; }
 /* Column widths: static/colresize.js (kept in confetti-topo-changes-columns, data-col-key). */
 td.notes .pill { margin-right: 4px; }
+td.notes > div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* Before / After: a state word is a pill (static/pills.js); n/a is dim text. */
 .st-na { color: var(--text-dim); }
 :root .linklike { display: inline; background: none; border: 0; box-shadow: none; transform: none; border-radius: 0;
@@ -463,10 +465,10 @@ function rowHtml(e, cls, extra) {
         '<td>' + esc(deviceName(e)) + '</td>' +
         '<td>' + esc(e.type) + '</td>' +
         '<td>' + (e.change ? '<span class="pill ' + changeClass(e.change) + '">' + esc(e.change) + '</span>' : '') + (extra || '') + '</td>' +
-        '<td><button type="button" class="linklike" data-id="' + e.id + '">' + esc(subjectText(e)) + '</button></td>' +
+        '<td><button type="button" class="linklike" data-id="' + e.id + '" title="' + ctxMenu.attr(subjectText(e)) + '">' + esc(subjectText(e)) + '</button></td>' +
         '<td>' + stateCell(e.before) + '</td>' +
         '<td>' + stateCell(e.after) + '</td>' +
-        '<td class="notes"><span class="pill ' + sevClass(e.severity) + '">' + esc(e.severity) + '</span>' + flapPill(e) + esc(note) + '</td></tr>';
+        '<td class="notes"><div title="' + ctxMenu.attr(note) + '"><span class="pill ' + sevClass(e.severity) + '">' + esc(e.severity) + '</span>' + flapPill(e) + esc(note) + '</div></td></tr>';
 }
 
 function foldRow(key, group) {
@@ -486,11 +488,11 @@ function foldRow(key, group) {
             (open ? 'Hide' : 'Show') + ' each of the ' + group.length + ' changes">' + (open ? '▾ ' : '▸ ') + group.length + ' changes</button> ' +
             '<span class="pill ' + (flapping ? 'running' : 'idle') + '">' + esc(label) + '</span>' +
             (netUnchanged(group) ? ' <span class="pill ok" title="The first change in view began at ' + ctxMenu.attr(oldest.before) + ' and the last one ended there again">net unchanged</span>' : '') + '</td>' +
-        '<td><button type="button" class="linklike" data-id="' + first.id + '">' + esc(subjectText(first)) + '</button></td>' +
+        '<td><button type="button" class="linklike" data-id="' + first.id + '" title="' + ctxMenu.attr(subjectText(first)) + '">' + esc(subjectText(first)) + '</button></td>' +
         '<td>' + stateCell(oldest.before) + '</td>' +
         '<td>' + stateCell(first.after) + '</td>' +
-        '<td class="notes"><span class="pill ' + sevClass(sev) + '">' + esc(sev) + '</span>' + flapPill(first) +
-        esc(group.length + ' changes, ' + span) + '</td></tr>';
+        '<td class="notes"><div><span class="pill ' + sevClass(sev) + '">' + esc(sev) + '</span>' + flapPill(first) +
+        esc(group.length + ' changes, ' + span) + '</div></td></tr>';
 }
 
 function render() {

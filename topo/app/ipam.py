@@ -38,6 +38,7 @@ def analyze(conn):
     findings.extend(_find_overlaps(rows, now))
     findings.extend(_find_duplicate_ips(rows, now))
 
+    db.set_setting(conn, "ipam_analyzed_at", now)   # a run with no findings leaves no row to date it
     conn.execute("DELETE FROM ipam_findings")
     conn.executemany(
         "INSERT INTO ipam_findings (checked_at, kind, a, b, detail) VALUES (?, ?, ?, ?, ?)",

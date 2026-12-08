@@ -52,9 +52,14 @@
         Array.prototype.forEach.call(document.querySelectorAll('.section[data-fold], .container > .section[data-box]'), setup);
     }
 
+    // byDefault(id, folded): fold or open a box the viewer has made no choice about. Nothing is remembered.
     // open(id): unfold a box from script (a link that points into it), and remember that.
     window.fold = {
         init: init,
+        byDefault: function (id, folded) {
+            var sec = document.querySelector('.section[data-fold="' + id + '"], .container > .section[data-box="' + id + '"]');
+            if (sec && sec._fold && typeof readAll()[page + ':' + id] !== 'boolean') { sec._fold(folded); }
+        },
         open: function (id) {
             var sec = document.querySelector('.section[data-fold="' + id + '"], .container > .section[data-box="' + id + '"]');
             if (sec && sec._fold && sec.classList.contains('collapsed')) { sec._fold(false); remember(id, false); }

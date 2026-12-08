@@ -27,7 +27,7 @@
         <div class="section-body">
             <table><thead><tr><th>Kind</th><th>A</th><th>B</th><th>Detail</th><th>Checked</th></tr></thead>
                 <tbody id="finding-rows"></tbody></table>
-            <div class="empty" id="finding-empty" style="display:none">no findings — run an analysis, or nothing is wrong</div>
+            <div class="empty" id="finding-empty" style="display:none">not analyzed yet</div>
         </div>
     </div>
     <div class="section wide">
@@ -154,7 +154,8 @@ function setPicked(map) {   // every device ticked is the same as no choice
     window.addEventListener('resize', close);
 })();
 
-var findings = [];
+var findings = [], analyzedAt = '';
+function fmtTime(iso) { return iso ? new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : ''; }
 function hostnameIn(text, name) {
     var esc2 = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp('(^|[^A-Za-z0-9_.-])' + esc2 + '($|[^A-Za-z0-9_-])').test(text);
@@ -166,7 +167,7 @@ function findingShown(f) {
 }
 
 function loadFindings() {
-    fetch('/api/ipam/findings').then(function (r) { return r.json(); }).then(function (list) {
+    fetch('/api/ipam/findings').then(function (r) { analyzedAt = r.headers.get('X-Analyzed-At') || ''; return r.json(); }).then(function (list) {
         findings = list;
         renderFindings();
     });
@@ -180,12 +181,12 @@ function renderFindings() {
             var f = list[i];
             rows += '<tr data-ctx="finding" data-a="' + ctxMenu.attr(f.a) + '" data-b="' + ctxMenu.attr(f.b || '') + '" data-detail="' + ctxMenu.attr(f.detail) +
                 '"><td>' + esc(f.kind) + '</td><td>' + esc(f.a) + '</td><td>' + esc(f.b || '') +
-                '</td><td>' + esc(f.detail) + '</td><td>' + esc(f.checked_at) + '</td></tr>';
+                '</td><td>' + esc(f.detail) + '</td><td>' + esc(fmtTime(f.checked_at)) + '</td></tr>';
         }
         document.getElementById('finding-rows').innerHTML = rows;
         document.getElementById('finding-empty').style.display = list.length ? 'none' : 'block';
         document.getElementById('finding-empty').textContent = findings.length && !list.length ? 'no finding names a ticked device' :
-            'no findings — run an analysis, or nothing is wrong';
+            analyzedAt ? 'no findings in the last analysis (' + fmtTime(analyzedAt) + ')' : 'not analyzed yet';
     }
 }
 
@@ -242,7 +243,7 @@ function renderPrefixes() {
         var m = mine ? mine[prefixKey(p)] : null;
         var nIf = m ? m.interfaces : p.interfaces, nDev = m ? Object.keys(m.devs).length : p.devices;
         var st = prefixStatus(p), warn = prefixWarnings(p);
-        var util = p.util === null ? '' : '<span class="ubar ' + (p.util >= 90 ? 'bad' : p.util >= 75 ? 'warn' : '') + '" title="' + p.used + ' of ' + p.size + ' addresses used"><i style="width:' + p.util + '%"></i></span>' + p.util + '%';
+        var util = /\/32$/.test(p.network) ? '<span class="hint">host</span>' : p.util === null ? '' : '<span class="ubar ' + (p.util >= 90 ? 'bad' : p.util >= 75 ? 'warn' : '') + '" title="' + p.used + ' of ' + p.size + ' addresses used"><i style="width:' + p.util + '%"></i></span>' + p.util + '%';
         rows += '<tr data-ctx="prefix" data-net="' + ctxMenu.attr(p.network) + '"><td>' + esc(p.network) + '</td><td>' + esc(p.vrf || 'default') + '</td><td>' + esc(p.sites.join(', ')) +
             '</td><td>' + nIf + '</td><td>' + nDev + '</td><td>' + p.used + '</td><td data-sort="' + (p.free === null ? '' : p.free) + '">' + esc(free) +
             '</td><td data-sort="' + (p.util === null ? '' : p.util) + '">' + util + '</td><td><span class="pill ' + st[1] + '">' + st[0] + '</span></td>' +

@@ -257,7 +257,11 @@ def api_ipam_findings():
         d = dict(r)
         d["checked_at"] = db.iso(d["checked_at"])
         out.append(d)
-    return jsonify(out)
+    resp = jsonify(out)
+    at = db.get_setting(conn, "ipam_analyzed_at")
+    if at:
+        resp.headers["X-Analyzed-At"] = db.iso(at)
+    return resp
 
 
 @bp.route("/api/ipam/analyze", methods=["POST"])

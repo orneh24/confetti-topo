@@ -59,6 +59,8 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
 .node-panel { position: relative; flex: none; width: 300px; overflow-y: auto;
     display: none; font-size: 12px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; }
 /* A name in the card that selects that device: plain link look in every layout. */
+.node-panel .link-peer { margin-top: 5px; font-weight: 700; overflow-wrap: anywhere; }
+:root .node-panel .link-peer button.linklike,
 :root .node-panel .kv-row button.linklike { display: inline; background: none; border: 0; box-shadow: none; transform: none; border-radius: 0;
     padding: 0; margin: 0; font: inherit; font-weight: bold; text-transform: none; text-shadow: none; color: var(--blue); text-decoration: underline; cursor: pointer; }
 :root .node-panel .kv-row button.linklike:hover { background: none; color: var(--text); }
@@ -1408,6 +1410,28 @@ function nodeSiteOf(data, id) {
 // would reach into another site's box, it starts a new row under its own site instead. A site that is new altogether
 // starts below the map. added: node id -> place, for the devices already given one in this load.
 var SITE_ROOM = 40;   // the least space kept between a new device and another site's nodes
+var SITE_ROW = 6;     // a row of a site that holds this many takes no more: the next new device starts one under it
+
+// Sites where no device has a place yet (an import, a first By site view of a half placed map) are laid out as whole
+// blocks under the map; one at a time they would line up in one long row. Returns node id -> place.
+// shortcut: from the shown links only; picking By site again lays everything out from all of them.
+function newSiteBlocks(data) {
+    var pos = network ? network.getPositions() : {};
+    var at = function (m) { return pos[m.id] || (m.x !== undefined ? m : null); };
+    var devs = data.nodes.filter(function (m) { return m.id.indexOf('dev:') === 0; });
+    var placed = {};
+    devs.forEach(function (m) { if (at(m)) { placed[m.site || ''] = true; } });
+    var fresh = devs.filter(function (m) { return !at(m) && !placed[m.site || '']; });
+    var old = data.nodes.map(at).filter(Boolean);
+    if (!fresh.length || !old.length) { return {}; }
+    var sp = sitePositions({ nodes: fresh, edges: data.edges });
+    var keys = Object.keys(sp);
+    var dx = Math.min.apply(null, old.map(function (q) { return q.x; })) - Math.min.apply(null, keys.map(function (k) { return sp[k].x; }));
+    var dy = Math.max.apply(null, old.map(function (q) { return q.y; })) + SITE_GAP + 60;
+    keys.forEach(function (k) { sp[k] = { x: sp[k].x + dx, y: sp[k].y + dy }; });
+    return sp;
+}
+
 function siteSlot(data, n, added) {
     var pos = network ? network.getPositions() : {};
     var site = n.site || '', own = [], others = {}, allY = [];
@@ -1432,9 +1456,9 @@ function siteSlot(data, n, added) {
     } else {
         var last = Math.max.apply(null, own.map(function (q) { return q.y; }));
         var row = own.filter(function (q) { return q.y === last; }).map(function (q) { return q.x; });
-        place = { x: Math.max.apply(null, row) + 170, y: last };
         var left = Math.min.apply(null, own.map(function (q) { return q.x; }));
         var right = Math.max.apply(null, own.map(function (q) { return q.x; }));
+        place = row.length < SITE_ROW ? { x: Math.max.apply(null, row) + 170, y: last } : { x: left, y: last + 160 };
         // Rows under the site, left to right within its width; after a few tries the first place under it is taken as is.
         for (var down = 1; !free(place) && down <= 6; down++) {
             for (var x = left; x <= right && !free(place); x += 170) {
@@ -1517,8 +1541,10 @@ function clearGoneMarks() {
     }
     markedGone = [];
 }
+var fitNext = false;   // the next refresh fits the map again: another version of it is on screen
 function pickHistory(id) {
     clearGoneMarks();
+    fitNext = true;
     viewSnap = id;
     var bar = document.getElementById('hist-bar');
     if (!id) { bar.style.display = 'none'; }
@@ -1868,11 +1894,11 @@ function load() {
                     return c;
                 });
             } else {
-                var added = {};
+                var added = newSiteBlocks(data);
                 data.nodes = data.nodes.map(function (n) {
                     if (n.id.indexOf('dev:') !== 0 || n.x !== undefined || (network && nodeSet.get(n.id))) { return n; }
                     sitePlaced.push(n.id);
-                    return Object.assign({}, n, siteSlot(data, n, added));
+                    return Object.assign({}, n, added[n.id] || siteSlot(data, n, added));
                 });
             }
         }
@@ -1899,6 +1925,8 @@ function load() {
                 : 'no devices yet — add one under Devices, or poll one to discover neighbors') + '</div>';
             return;
         }
+        var refit = fitNext;
+        fitNext = false;
         if (network) {
             var items = toVisNodes(data.nodes);
             var newFree = items.filter(function (it) { return !nodeSet.get(it.id) && it.x === undefined; });
@@ -1913,7 +1941,7 @@ function load() {
             labelSize();   // a new or renamed device: size the names again
             if (newFree.length) { network.stabilize(200); }
             refreshCards();   // an open card shows what this answer says
-            if (treeChanged) { setTimeout(fitMap, 100); }
+            if (treeChanged || refit) { setTimeout(fitMap, 100); }
             return;
         }
         container.innerHTML = '';
@@ -2838,17 +2866,18 @@ function renderNodeLinks(id) {
         var sum = addRow(links, 'problems', [down ? down + ' down' : '', flapping ? flapping + ' flapping' : ''].filter(Boolean).join(', '));
         sum.className = 'v link-bad';
     }
+    // One block per neighbor, in the order of its worst link: the name once, then a row per link.
+    var byOther = new Map();
     mine.forEach(function (e) {
         var other = e.from === id ? e.to : e.from;
+        if (!byOther.has(other)) { byOther.set(other, []); }
+        byOther.get(other).push(e);
+    });
+    byOther.forEach(function (list, other) {
         var otherNode = rawData.nodes.filter(function (n) { return n.id === other; })[0];
-        var cell = addRow(links, e.layer, '');
-        var problem = linkProblem(e);
-        if (problem) {
-            var mark = document.createElement('span');
-            mark.className = e.up === false ? 'link-bad' : 'link-flap';
-            mark.textContent = problem + ' ';
-            cell.appendChild(mark);
-        }
+        var head = document.createElement('div');
+        head.className = 'link-peer';
+        links.appendChild(head);
         // The other end of a link to a known device (and still on the map) is a link: click it to move the selection there.
         if (otherNode && !otherNode.ghost && nodeSet && nodeSet.get(other)) {
             var go = document.createElement('button');
@@ -2857,12 +2886,21 @@ function renderNodeLinks(id) {
             go.textContent = label[other];
             go.title = 'Select ' + label[other];
             go.onclick = function () { goToNode(other); };
-            cell.appendChild(go);
-            cell.appendChild(document.createTextNode(' '));
+            head.appendChild(go);
         } else {
-            cell.appendChild(document.createTextNode((label[other] || '?') + ' '));
+            head.textContent = label[other] || '?';
+        }
+        list.forEach(function (e) {
+        var cell = addRow(links, e.layer, '');
+        var problem = linkProblem(e);
+        if (problem) {
+            var mark = document.createElement('span');
+            mark.className = e.up === false ? 'link-bad' : 'link-flap';
+            mark.textContent = problem + ' ';
+            cell.appendChild(mark);
         }
         cell.appendChild(portSpan(e));
+        });
     });
     if (!mine.length) { addRow(links, '', 'none shown'); }
 }
@@ -3004,6 +3042,14 @@ function closeNodePanel() {
     document.getElementById('node-panel').style.display = 'none';
     fitNodePanel();   // the legend comes back
 }
+
+// Escape closes an open card, but not while typing and not over unsaved text. A right-click menu closes first.
+document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName) || document.querySelector('.ctx-menu[style*="display: block"]')) { return; }
+    var node = document.getElementById('node-panel'), link = document.getElementById('link-panel');
+    if (node.style.display === 'block' && !cardBusy(node)) { dismissNodePanel(); }
+    if (link.style.display === 'block' && !cardBusy(link)) { closeLinkPanel(); }
+}, true);
 
 // The card's x button: close it and drop the node's selection on the map.
 function dismissNodePanel() {

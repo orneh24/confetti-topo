@@ -31,8 +31,8 @@ Ideas only. Nothing here is built until the user picks it.
   `docs-drift-checker`.
 - **Down-links badge:** a small "N links down" badge by the FILTERED marker; clicking it selects the first down link, so a red
   link on a big map is easy to find.
-- **Keyboard shortcuts** on the topology page: `F` to fit, `/` to focus the device search, `Esc` to close the cards. Only the
-  search box handles keys today.
+- **Keyboard shortcuts** on the topology page: `F` to fit, `/` to focus the device search. Today only the
+  search box handles keys, and Escape closes an open card.
 - **Shorter legend:** it is long and covers the left of the map; fold it into Devices / Links sections that open one at a time.
 - **Selection outline** is a wide rectangle that includes the vendor mark. A tighter outline around the icon alone
   would look better.

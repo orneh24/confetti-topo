@@ -88,6 +88,8 @@ colPick.attach(document.getElementById('dev-table'), document.getElementById('de
 
 // A node is polled only when it came from a Confetti Traffic hub (platform confetti_node); any other node is not.
 function isUnpolled(d) { return d.role === 'node' && d.platform !== 'confetti_node'; }
+// The stored role "router" is also the default, so show what the map draws (a switch, a firewall) in its place.
+function shownRole(d) { return d.role === 'router' && d.device_type ? d.device_type : d.role; }
 
 function esc(s) {
     var d = document.createElement('div');
@@ -165,7 +167,7 @@ var allDevices = [];
 var EMPTY_TEXT = document.getElementById('device-empty').textContent;
 
 function deviceMatches(d, q) {
-    return [d.hostname, d.mgmt_ip, d.site, d.role, d.vendor, d.platform, d.model, d.key].join(' ').toLowerCase().indexOf(q) >= 0;
+    return [d.hostname, d.mgmt_ip, d.site, d.role, shownRole(d), d.vendor, d.platform, d.model, d.key].join(' ').toLowerCase().indexOf(q) >= 0;
 }
 
 function driftCell(d) {
@@ -194,7 +196,7 @@ function chipMatch(d) {
     if (chip === 'never') { return neverPolled(d); }
     if (chip === 'drift') { return isDrifted(d); }
     if (chip === 'flap') { return isFlapping(d); }
-    return chip.indexOf('role:') === 0 && d.role === chip.slice(5);
+    return chip.indexOf('role:') === 0 && (shownRole(d) || '-') === chip.slice(5);
 }
 function pickChip(c) { chip = chip === c ? 'all' : c; renderDevices(); }
 
@@ -206,7 +208,7 @@ function renderChips() {
         ['never', 'Not polled yet', allDevices.filter(neverPolled).length, false],
         ['drift', 'Template drift', allDevices.filter(isDrifted).length, true]];
     var roles = {};
-    allDevices.forEach(function (d) { roles[d.role || '-'] = (roles[d.role || '-'] || 0) + 1; });
+    allDevices.forEach(function (d) { var r = shownRole(d) || '-'; roles[r] = (roles[r] || 0) + 1; });
     Object.keys(roles).sort().forEach(function (r) { defs.push(['role:' + r, r, roles[r], false]); });
     var html = '';
     defs.forEach(function (c) {
@@ -280,7 +282,7 @@ function renderDevices(fresh) {
             (grouped && foldedSites[d.site || ''] ? ' class="grp-hidden"' : '') + '>' +
             '<td><a href="/devices/' + d.id + '">' + esc(d.hostname) + '</a></td>' +
             '<td>' + pollResultIcon(d) + '<span class="pill ' + pollCls + '">' + esc(isUnpolled(d) ? 'not polled' : d.poll_state) + '</span></td>' +
-            '<td>' + esc(d.role) + '</td>' +
+            '<td>' + esc(shownRole(d)) + '</td>' +
             '<td>' + esc(d.mgmt_ip || '') + '</td>' +
             '<td>' + esc(d.site || '') + '</td>' +
             '<td>' + esc(d.key) + '</td>' +

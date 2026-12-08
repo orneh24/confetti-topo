@@ -14,9 +14,9 @@ var ConfettiLinks = (function () {
         '#confetti-links { display: inline-flex; gap: 4px; align-items: center; margin-right: 6px; }' +
         '#confetti-links:empty { display: none; }' +
         '.link-out { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 7px; white-space: nowrap;' +
-        '  border: 1px solid var(--border); border-radius: 3px; background: transparent; color: var(--text-dim);' +
+        '  border: 1px solid currentColor; border-radius: 3px; background: transparent; color: inherit; opacity: .85;' +
         '  text-decoration: none; text-transform: none; letter-spacing: 0; font-weight: 400; }' +
-        '.link-out:hover { color: var(--text); border-color: var(--text-dim); text-decoration: none; }' +
+        '.link-out:hover { color: inherit; opacity: 1; text-decoration: none; }' +
         ':root[data-layout="modern"] .link-out { border-radius: 999px; padding: 1px 10px; }' +
         ':root[data-layout="retro95"] .link-out { background: #c0c0c0; color: #000; border: 2px solid; border-radius: 0;' +
         '  border-color: #fff #404040 #404040 #fff; text-shadow: none; }' +

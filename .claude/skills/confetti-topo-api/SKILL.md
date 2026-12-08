@@ -42,7 +42,7 @@ those two columns to NULL, so its neighbors become ghosts again.
 
 **IPAM, templates, config backups (routes in `app/tools_routes.py`):**
 - `GET /api/devices/<id>/drift|interface-stats|configs`, `/configs/<vid>`, `/configs/diff` (`?raw=1` unmasks); `GET|PUT /api/devices/<id>/vars`
-- `GET /api/ipam/addresses|prefixes|findings`, `POST /api/ipam/analyze`
+- `GET /api/ipam/addresses|prefixes|findings` (`findings` sends header `X-Analyzed-At` once an analysis has run), `POST /api/ipam/analyze`
 - `GET|POST /api/templates`, `GET|PUT|DELETE /api/templates/<name>`, `/versions`, `POST /preview`
 - `GET /configs/` and `GET /configs/<key>.cfg` — unauthenticated on purpose (constraint 28)
 - `POST /api/discover/vcenter`; `GET|PUT /api/settings/flap-display` (`{count, window_min}`, the Recent changes flapping mark)
@@ -53,6 +53,7 @@ those two columns to NULL, so its neighbors become ghosts again.
   `serial`/`mgmt_ip`/`hostname` as aliases; a value another device owns comes back in `alias_warnings`)
 - `POST /api/devices/<id>/poll` — synchronous, inline on the request thread; asks every task, also one marked not supported. 409 while a poll of that device is already running.
   A result with `unsupported: true` is not a failure (constraint 43)
+- Every device answer has `device_type` (`topology.device_type`); the pages show it as the role when the stored role is `router`.
 - Both device GETs add `failed_tasks`; `GET /api/devices/<id>` also adds `tasks` (`task`, `state` ok/failed/unsupported, `error`,
   `at`, `last_ok_at`; table `task_status`)
 - `GET /api/vpn[?device_id=N]` — IPsec tunnels (`vpn_tunnels`); `peer_device_id` / `peer_hostname` are looked up at query time
@@ -75,7 +76,7 @@ those two columns to NULL, so its neighbors become ghosts again.
 - `GET /api/credentials` (every non-node device with `has_override`, `username`, `password_set`, `enable_secret_set`, `updated_at`; no secrets); `POST /api/credentials/bulk`
   `{device_ids, username?, password?, enable_secret?}` (one transaction, an unknown id applies nothing);
   `POST /api/credentials/clear {device_ids}`
-- `POST /api/devices/<id>/merge`; `GET /api/conflicts?resolved=0|1`; `POST /api/conflicts/<id>/dismiss`
+- `POST /api/devices/<id>/merge`; `GET /api/conflicts?resolved=0|1` (each row has `devices: [{id, gone, hostname, mgmt_ip}]`); `POST /api/conflicts/<id>/dismiss`
 
 **Discovery:** `POST /api/discover/{sweep,seedfile,confetti,traffic}` return `{device_ids, conflicts}`
 (`hub_url` may be a bare IP; `http://` is added; `traffic` takes no body and uses the URL saved on Settings, 400 if none, 502 if the hub fails).
@@ -97,7 +98,7 @@ also has `positions` {node_id: {x, y}}, including the page-only `group:dev:<id>`
 **BGP flapping:** `/api/adjacencies` rows and `/api/topology` edges carry `flapping` (bool); events `bgp_reset`,
 `bgp_flapping`, `bgp_flap_stopped` (`app/flap.py`, `TOPO_FLAP_COUNT`, `TOPO_FLAP_WINDOW_S`, table `bgp_changes`).
 
-**Health:** `GET /api/time` (chrony), `GET /api/health` (services, poller_running, reach_running, discovery,
+**Health:** `GET /api/time` (chrony), `GET /api/health` (services, poller_running, reach_running, ping_enabled, syslog_listening, discovery,
 load/memory/disk/uptime) — both never 500; every check degrades to `null`/`"unknown"`.
 
 ## Poller scheduling

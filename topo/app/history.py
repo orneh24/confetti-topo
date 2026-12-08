@@ -18,7 +18,10 @@ _last_check = 0.0
 def _shape(data):
     """The part of the map that counts as a change: which nodes, which links, which are up."""
     nodes = sorted((n["id"], bool(n.get("reachable", True))) for n in data["nodes"])
-    edges = sorted((e["from"], e["to"], e["layer"], e.get("label", ""), e.get("up") is not False) for e in data["edges"])
+    # A session's or tunnel's label ends in its state word (Idle, Active): only up/down and the AS count for those.
+    edges = sorted((e["from"], e["to"], e["layer"],
+                    str(e.get("as_ends")) if e["layer"] in ("bgp", "ospf", "ipsec") else e.get("label", ""),
+                    e.get("up") is not False) for e in data["edges"])
     return hashlib.sha256(json.dumps([nodes, edges]).encode()).hexdigest()
 
 

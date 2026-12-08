@@ -35,6 +35,7 @@
             <span id="poll-msg" style="font-size:11px;margin-left:8px;"></span>
         </div>
     </div>
+
     <div class="section" data-box="identifiers">
         <div class="section-header"><span>Identifiers</span></div>
         <div class="section-body">
@@ -42,6 +43,7 @@
                 <tbody id="alias-rows"></tbody></table>
         </div>
     </div>
+
     <div class="section" data-box="sources">
         <div class="section-header"><span>Sources</span></div>
         <div class="section-body">
@@ -49,53 +51,7 @@
                 <tbody id="source-rows"></tbody></table>
         </div>
     </div>
-    <div class="section" data-box="edit">
-        <div class="section-header"><span>Edit</span></div>
-        <div class="section-body">
-            <div class="hint">Operator edit — overrides polled values. A new mgmt ip, hostname or serial is also recorded as an identifier.</div>
-            <form id="edit-form" onsubmit="saveDevice(); return false;">
-                <div class="form-grid">
-                    <label for="f-hostname">hostname</label><input id="f-hostname" name="hostname">
-                    <label for="f-mgmt_ip">mgmt ip</label><input id="f-mgmt_ip" name="mgmt_ip">
-                    <label for="f-role">role</label><input id="f-role" name="role" list="role-list">
-                    <label for="f-site">site</label><input id="f-site" name="site">
-                    <label for="f-vendor">vendor</label><input id="f-vendor" name="vendor">
-                    <label for="f-platform">platform</label><input id="f-platform" name="platform" list="platform-list">
-                    <label for="f-model">model</label><input id="f-model" name="model">
-                    <label for="f-serial">serial</label><input id="f-serial" name="serial">
-                    <label for="f-os_version">os version</label><input id="f-os_version" name="os_version">
-                    <label for="f-poll_interval_s">poll interval (s)</label><input id="f-poll_interval_s" name="poll_interval_s" type="number" min="30" step="1">
-                    <label for="f-template_name">template</label><select id="f-template_name" name="template_name"></select>
-                    <label for="f-enabled">polling enabled</label><input id="f-enabled" name="enabled" type="checkbox">
-                </div>
-                <datalist id="role-list"><option value="router"><option value="switch"><option value="firewall"><option value="node"></datalist>
-                <datalist id="platform-list"><option value="cisco_ios"><option value="cisco_xe"><option value="paloalto_panos"><option value="snmp"><option value="confetti_node"><option value="linux"></datalist>
-                <button type="submit">Save</button><span class="msg" id="edit-msg"></span>
-            </form>
-        </div>
-    </div>
-    <div class="section" data-box="credentials">
-        <div class="section-header"><span>Credentials</span></div>
-        <div class="section-body">
-            <div class="hint" id="cred-status">loading</div>
-            <form id="cred-form" onsubmit="saveCredentials(); return false;" autocomplete="off">
-                <div class="form-grid">
-                    <label for="c-username">ssh username</label><input id="c-username" name="username" autocomplete="off">
-                    <label for="c-password">ssh password</label><input id="c-password" name="password" type="password" autocomplete="new-password">
-                    <label for="c-enable_secret">enable secret</label><input id="c-enable_secret" name="enable_secret" type="password" autocomplete="new-password">
-                    <label for="c-snmp_community">snmp community</label><input id="c-snmp_community" name="snmp_community" type="password" autocomplete="new-password">
-                    <label for="c-snmp_version">snmp version</label>
-                    <select id="c-snmp_version" name="snmp_version"><option value="2c">2c</option><option value="1">1</option><option value="3">3</option></select>
-                </div>
-                <div class="hint">A blank secret field keeps the stored value. Stored in plaintext in topo.db.</div>
-                <button type="submit" class="primary">Save</button>
-                <button type="button" onclick="clearSecrets()">Clear secrets</button>
-                <button type="button" id="test-login-btn" onclick="testLogin(deviceId, this, document.getElementById('cred-msg'))"
-                        title="Log in with the credentials in use now and run only the version command; nothing is stored">Test login</button>
-                <span class="msg" id="cred-msg"></span>
-            </form>
-        </div>
-    </div>
+
     <div class="section wide" data-box="tasks" id="tasks" style="display:none">
         <div class="section-header"><span>Poll results <span id="task-count"></span></span></div>
         <div class="section-body">
@@ -105,6 +61,7 @@
             </table>
         </div>
     </div>
+
     <div class="section half" data-box="events">
         <div class="section-header" id="events"><span>Events</span>
             <span class="hdr-actions"><button type="button" class="btn-small" id="event-more" style="display:none" onclick="toggleCap('event')"></button></span></div>
@@ -116,6 +73,7 @@
             <div class="empty" id="event-empty" style="display:none">no changes recorded yet</div>
         </div>
     </div>
+
     <div class="section half" data-box="syslog">
         <div class="section-header"><span>Syslog (last 24 h)</span>
             <span class="hdr-actions"><button type="button" class="btn-small" id="syslog-more" style="display:none" onclick="toggleCap('syslog')"></button></span></div>
@@ -127,17 +85,7 @@
             <div class="empty" id="syslog-empty" style="display:none">no syslog from this device (point its logging host at this server)</div>
         </div>
     </div>
-    <div class="section wide" data-box="lldp">
-        <div class="section-header"><span>LLDP neighbors</span>
-            <span class="hdr-actions"><button type="button" class="btn-small" id="lldp-more" style="display:none" onclick="toggleCap('lldp')"></button></span></div>
-        <div class="section-body">
-            <table data-sortable>
-                <thead><tr><th>Local port</th><th>Neighbor</th><th>Remote port</th><th>Mgmt IP</th><th>Last seen</th></tr></thead>
-                <tbody id="lldp-rows" class="capped"></tbody>
-            </table>
-            <div class="empty" id="lldp-empty" style="display:none">no LLDP neighbors (LLDP may be off on this device)</div>
-        </div>
-    </div>
+
     <div class="section wide" data-box="sessions">
         <div class="section-header" id="sessions"><span>BGP / OSPF</span>
             <span class="hdr-actions"><button type="button" class="btn-small" id="adj-more" style="display:none" onclick="toggleCap('adj')"></button></span></div>
@@ -149,6 +97,19 @@
             <div class="empty" id="adj-empty" style="display:none">no BGP or OSPF sessions</div>
         </div>
     </div>
+
+    <div class="section wide" data-box="lldp">
+        <div class="section-header"><span>LLDP neighbors</span>
+            <span class="hdr-actions"><button type="button" class="btn-small" id="lldp-more" style="display:none" onclick="toggleCap('lldp')"></button></span></div>
+        <div class="section-body">
+            <table data-sortable>
+                <thead><tr><th>Local port</th><th>Neighbor</th><th>Remote port</th><th>Mgmt IP</th><th>Last seen</th></tr></thead>
+                <tbody id="lldp-rows" class="capped"></tbody>
+            </table>
+            <div class="empty" id="lldp-empty" style="display:none">no LLDP neighbors (LLDP may be off on this device)</div>
+        </div>
+    </div>
+
     <!-- Shown only for a device that reports IPsec tunnels. -->
     <div class="section wide" data-box="vpn" id="vpn" style="display:none">
         <div class="section-header"><span>VPN tunnels <span id="vpn-count"></span></span>
@@ -161,29 +122,7 @@
             </table>
         </div>
     </div>
-    <div class="section wide" data-box="drift" id="drift-section" style="display:none">
-        <div class="section-header"><span>Template drift</span></div>
-        <div class="section-body">
-            <div class="hint">The assigned template, rendered as the device would pull it, compared with the latest config backup. Lines the template does not mention are ignored, and secret lines are not compared.</div>
-            <div id="drift-body"></div>
-        </div>
-    </div>
-    <div class="section wide" data-box="config" id="config-section">
-        <div class="section-header"><span>Config history</span></div>
-        <div class="section-body">
-            <div class="hint">Running-config backups, saved when the config changes. Secrets are masked.</div>
-            <table>
-                <thead><tr><th>Version</th><th>Captured</th><th>Size</th><th></th></tr></thead>
-                <tbody id="config-rows"></tbody>
-            </table>
-            <div class="empty" id="config-empty" style="display:none">no config backed up yet</div>
-            <div id="config-diff-controls" style="display:none;margin-top:8px;">
-                diff <select id="diff-a"></select> &rarr; <select id="diff-b"></select>
-                <button onclick="showDiff()">Show diff</button>
-            </div>
-            <pre id="config-view" style="display:none;margin-top:8px;max-height:480px;overflow:auto;background:var(--bg-code);border:1px solid var(--border);padding:8px;font-size:12px;"></pre>
-        </div>
-    </div>
+
     <div class="section wide" data-box="interfaces">
         <div class="section-header" id="interfaces"><span>Interfaces</span>
             <span class="hdr-actions"><button type="button" class="btn-small" id="interface-more" style="display:none" onclick="toggleCap('interface')"></button></span></div>
@@ -203,6 +142,7 @@
             <div class="empty" id="interface-empty" style="display:none">no interfaces polled yet</div>
         </div>
     </div>
+
     <!-- Opened by an interface's "graph" link. -->
     <div class="section wide" data-box="traffic" id="traffic" style="display:none">
         <div class="section-header"><span>Traffic: <span id="tr-name"></span></span>
@@ -218,6 +158,7 @@
                 &mdash; the average rate between two polls, from the interface's byte counters (IOS only). A counter reset leaves a gap.</div>
         </div>
     </div>
+
     <div class="section wide" data-box="routes" id="routes">
         <div class="section-header"><span>Routing table</span>
             <span class="hdr-actions"><button type="button" class="btn-small" id="route-more" style="display:none" onclick="toggleCap('route')"></button></span></div>
@@ -242,6 +183,32 @@
             <div class="empty" id="route-empty" style="display:none">no routes polled yet</div>
         </div>
     </div>
+
+    <div class="section wide" data-box="drift" id="drift-section" style="display:none">
+        <div class="section-header"><span>Template drift</span></div>
+        <div class="section-body">
+            <div class="hint">The assigned template, rendered as the device would pull it, compared with the latest config backup. Lines the template does not mention are ignored, and secret lines are not compared.</div>
+            <div id="drift-body"></div>
+        </div>
+    </div>
+
+    <div class="section wide" data-box="config" id="config-section">
+        <div class="section-header"><span>Config history</span></div>
+        <div class="section-body">
+            <div class="hint">Running-config backups, saved when the config changes. Secrets are masked.</div>
+            <table>
+                <thead><tr><th>Version</th><th>Captured</th><th>Size</th><th></th></tr></thead>
+                <tbody id="config-rows"></tbody>
+            </table>
+            <div class="empty" id="config-empty" style="display:none">no config backed up yet</div>
+            <div id="config-diff-controls" style="display:none;margin-top:8px;">
+                diff <select id="diff-a"></select> &rarr; <select id="diff-b"></select>
+                <button onclick="showDiff()">Show diff</button>
+            </div>
+            <pre id="config-view" style="display:none;margin-top:8px;max-height:480px;overflow:auto;background:var(--bg-code);border:1px solid var(--border);padding:8px;font-size:12px;"></pre>
+        </div>
+    </div>
+
     <!-- Switches only: shown once the device has learned MAC addresses. -->
     <div class="section wide" data-box="mac" id="mac" style="display:none">
         <div class="section-header"><span>MAC addresses <span id="mac-count"></span></span></div>
@@ -254,11 +221,13 @@
             <div class="msg" id="mac-more"></div>
         </div>
     </div>
+
     <!-- Switches only: shown once the device has a spanning-tree summary. -->
     <div class="section wide" data-box="stp" id="stp" style="display:none">
         <div class="section-header"><span>Spanning tree</span></div>
         <div class="section-body" id="stp-body"></div>
     </div>
+
     <!-- Switches only: shown once the device has trunk rows. -->
     <div class="section wide" data-box="trunks" id="trunks" style="display:none">
         <div class="section-header"><span>Trunks <span id="trunk-count"></span></span></div>
@@ -269,6 +238,7 @@
             </table>
         </div>
     </div>
+
     <!-- Switches only: shown once the device has VLAN rows. -->
     <div class="section wide" data-box="vlans" id="vlans" style="display:none">
         <div class="section-header"><span>VLANs <span id="vlan-count"></span></span></div>
@@ -277,6 +247,55 @@
                 <thead><tr><th>VLAN</th><th>Name</th><th>Status</th><th>Ports</th></tr></thead>
                 <tbody id="vlan-rows"></tbody>
             </table>
+        </div>
+    </div>
+
+    <div class="section" data-box="credentials">
+        <div class="section-header"><span>Credentials</span></div>
+        <div class="section-body">
+            <div class="hint" id="cred-status">loading</div>
+            <form id="cred-form" onsubmit="saveCredentials(); return false;" autocomplete="off">
+                <div class="form-grid">
+                    <label for="c-username">ssh username</label><input id="c-username" name="username" autocomplete="off">
+                    <label for="c-password">ssh password</label><input id="c-password" name="password" type="password" autocomplete="new-password">
+                    <label for="c-enable_secret">enable secret</label><input id="c-enable_secret" name="enable_secret" type="password" autocomplete="new-password">
+                    <label for="c-snmp_community">snmp community</label><input id="c-snmp_community" name="snmp_community" type="password" autocomplete="new-password">
+                    <label for="c-snmp_version">snmp version</label>
+                    <select id="c-snmp_version" name="snmp_version"><option value="2c">2c</option><option value="1">1</option><option value="3">3</option></select>
+                </div>
+                <div class="hint">A blank secret field keeps the stored value. Stored in plaintext in topo.db.</div>
+                <button type="submit" class="primary">Save</button>
+                <button type="button" onclick="clearSecrets()">Clear secrets</button>
+                <button type="button" id="test-login-btn" onclick="testLogin(deviceId, this, document.getElementById('cred-msg'))"
+                        title="Log in with the credentials in use now and run only the version command; nothing is stored">Test login</button>
+                <span class="msg" id="cred-msg"></span>
+            </form>
+        </div>
+    </div>
+
+    <div class="section" data-box="edit">
+        <div class="section-header"><span>Edit</span></div>
+        <div class="section-body">
+            <div class="hint">Operator edit — overrides polled values. A new mgmt ip, hostname or serial is also recorded as an identifier.</div>
+            <form id="edit-form" onsubmit="saveDevice(); return false;">
+                <div class="form-grid">
+                    <label for="f-hostname">hostname</label><input id="f-hostname" name="hostname">
+                    <label for="f-mgmt_ip">mgmt ip</label><input id="f-mgmt_ip" name="mgmt_ip">
+                    <label for="f-role">role</label><input id="f-role" name="role" list="role-list">
+                    <label for="f-site">site</label><input id="f-site" name="site">
+                    <label for="f-vendor">vendor</label><input id="f-vendor" name="vendor">
+                    <label for="f-platform">platform</label><input id="f-platform" name="platform" list="platform-list">
+                    <label for="f-model">model</label><input id="f-model" name="model">
+                    <label for="f-serial">serial</label><input id="f-serial" name="serial">
+                    <label for="f-os_version">os version</label><input id="f-os_version" name="os_version">
+                    <label for="f-poll_interval_s">poll interval (s)</label><input id="f-poll_interval_s" name="poll_interval_s" type="number" min="30" step="1">
+                    <label for="f-template_name">template</label><select id="f-template_name" name="template_name"></select>
+                    <label for="f-enabled">polling enabled</label><input id="f-enabled" name="enabled" type="checkbox">
+                </div>
+                <datalist id="role-list"><option value="router"><option value="switch"><option value="firewall"><option value="node"></datalist>
+                <datalist id="platform-list"><option value="cisco_ios"><option value="cisco_xe"><option value="paloalto_panos"><option value="snmp"><option value="confetti_node"><option value="linux"></datalist>
+                <button type="submit">Save</button><span class="msg" id="edit-msg"></span>
+            </form>
         </div>
     </div>
 </div>
@@ -310,7 +329,7 @@ function loadDevice() {
         return r.json();
     }).then(function (d) {
         document.getElementById('page-title').textContent = d.hostname;
-        var body = kv('hostname', d.hostname) + kv('role', d.role) + kv('mgmt ip', d.mgmt_ip || '') +
+        var body = kv('hostname', d.hostname) + kv('role', d.role === 'router' && d.device_type ? d.device_type : d.role) + kv('mgmt ip', d.mgmt_ip || '') +
             kv('vendor', d.vendor) + kv('platform', d.platform) + kv('model', d.model || '') +
             kv('serial', d.serial || '') + kv('os version', d.os_version || '') +
             kv('site', d.site || '') + kv('key', d.key) + kv('enabled', d.enabled ? 'yes' : 'no') +
@@ -864,6 +883,8 @@ function showTasks(tasks) {
     }).join('');
     var odd = tasks.filter(function (t) { return t.state !== 'ok'; }).length;
     document.getElementById('task-count').textContent = tasks.length ? '(' + (tasks.length - odd) + ' of ' + tasks.length + ' ok)' : '';
+    // Nothing failed: the title says enough ("not supported" is not a failure).
+    if (window.fold) { fold.byDefault('tasks', !tasks.some(function (t) { return t.state === 'failed'; })); }
     var box = document.getElementById('tasks'), shown = tasks.length > 0;
     if ((box.style.display !== 'none') !== shown) {
         box.style.display = shown ? '' : 'none';

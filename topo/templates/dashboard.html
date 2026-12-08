@@ -225,7 +225,8 @@ window.onHealth = function (data) {
         services += kv(name, s.status || 'unknown', cls);
     }
     services += kv('poller', data.poller_running ? 'up' : 'down', data.poller_running ? 'ok' : 'bad');
-    services += kv('ping checker', data.reach_running ? 'up' : 'down', data.reach_running ? 'ok' : 'bad');
+    services += data.ping_enabled === false ? kv('ping checker', 'off', 'unknown')
+        : kv('ping checker', data.reach_running ? 'up' : 'down', data.reach_running ? 'ok' : 'bad');
     document.getElementById('services-body').innerHTML = services;
 
     var system = '';
@@ -287,6 +288,8 @@ function pollRank(d) {
     if (isUnpolled(d) || !d.enabled) { return 3; }
     return d.fail_count > 0 ? 0 : (d.failed_tasks || []).length ? 0.5 : (d.last_poll_ok ? 2 : 1);
 }
+// The stored role "router" is also the default, so show what the map draws (a switch, a firewall) in its place.
+function shownRole(d) { return d.role === 'router' && d.device_type ? d.device_type : d.role; }
 function textCell(field) { return function (d) { return esc(d[field]); }; }
 function textVal(field) { return function (d) { return String(d[field] || '').toLowerCase(); }; }
 
@@ -312,7 +315,7 @@ var DEV_COLUMNS = [
       } },
     { key: 'last_poll_ok', label: 'Last good poll', val: function (d) { return isUnpolled(d) ? '' : (d.last_poll_ok || ''); },
       cell: function (d) { return isUnpolled(d) ? '' : esc(timeAgo(d.last_poll_ok)); } },
-    { key: 'role', label: 'Role', val: textVal('role'), cell: textCell('role') },
+    { key: 'role', label: 'Role', val: function (d) { return String(shownRole(d) || '').toLowerCase(); }, cell: function (d) { return esc(shownRole(d)); } },
     { key: 'site', label: 'Site', val: textVal('site'), cell: textCell('site') },
     { key: 'platform', label: 'Platform', val: textVal('platform'), cell: textCell('platform') },
     { key: 'serial', label: 'Serial', val: textVal('serial'), cell: textCell('serial') }

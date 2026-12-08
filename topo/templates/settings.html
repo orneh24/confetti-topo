@@ -86,7 +86,31 @@ h3.sub-head { font-size: 13px; margin: 14px 0 6px; padding-top: 10px; border-top
             <button type="button" onclick="saveFlap()">Save</button><span class="msg" id="flap-msg"></span>
         </div>
     </div>
-    <div class="section">
+    <div class="section" data-fold="backup" data-fold-default="closed">
+        <div class="section-header"><span>Backup and restore</span></div>
+        <div class="section-body">
+            <div class="hint">A backup is the whole database: devices, history, templates, settings and the device
+                credentials in plaintext. Keep the file private. On the VM, <code>topo-db.sh</code> does the same from the shell.</div>
+            <div class="bulk">
+                <button type="button" class="primary" onclick="downloadBackup('')">Download a backup made now</button>
+                <a class="btn-small" href="/api/backup/env" download>Download settings (topo.env, no secrets)</a>
+                <span class="msg" id="bk-msg"></span>
+            </div>
+            <table style="margin-top:10px">
+                <thead><tr><th>Stored backup</th><th>Size</th><th>Made</th><th></th></tr></thead>
+                <tbody id="bk-rows"></tbody>
+            </table>
+            <div class="hint" style="margin-top:12px">Restore replaces everything in the database with the chosen file.
+                The current database is saved first as <code>topo-pre-restore-&lt;time&gt;.db</code> (listed above), and an older
+                backup is upgraded to this version's tables. The server keeps running.</div>
+            <form class="bulk" id="restore-form" onsubmit="restoreBackup(); return false;">
+                <input type="file" id="restore-file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3">
+                <button type="submit">Restore from file</button>
+                <span class="msg" id="rs-msg"></span>
+            </form>
+        </div>
+    </div>
+    <div class="section" data-fold="devcreds">
         <div class="section-header"><span>Device credentials</span></div>
         <div class="section-body">
             <div class="hint">Set the same credentials on several devices, or remove their own credentials so they use the defaults. Confetti Traffic nodes are asked through their hub, need no login and are not listed.</div>
@@ -111,30 +135,6 @@ h3.sub-head { font-size: 13px; margin: 14px 0 6px; padding-top: 10px; border-top
             </form>
             <div class="hint">Apply only changes the fields you fill in. Test login signs in with what the device would use now
                 (its own, else the defaults) and runs only the version command; nothing is stored.</div>
-        </div>
-    </div>
-    <div class="section" data-fold="backup" data-fold-default="closed">
-        <div class="section-header"><span>Backup and restore</span></div>
-        <div class="section-body">
-            <div class="hint">A backup is the whole database: devices, history, templates, settings and the device
-                credentials in plaintext. Keep the file private. On the VM, <code>topo-db.sh</code> does the same from the shell.</div>
-            <div class="bulk">
-                <button type="button" class="primary" onclick="downloadBackup('')">Download a backup made now</button>
-                <a class="btn-small" href="/api/backup/env" download>Download settings (topo.env, no secrets)</a>
-                <span class="msg" id="bk-msg"></span>
-            </div>
-            <table style="margin-top:10px">
-                <thead><tr><th>Stored backup</th><th>Size</th><th>Made</th><th></th></tr></thead>
-                <tbody id="bk-rows"></tbody>
-            </table>
-            <div class="hint" style="margin-top:12px">Restore replaces everything in the database with the chosen file.
-                The current database is saved first as <code>topo-pre-restore-&lt;time&gt;.db</code> (listed above), and an older
-                backup is upgraded to this version's tables. The server keeps running.</div>
-            <form class="bulk" id="restore-form" onsubmit="restoreBackup(); return false;">
-                <input type="file" id="restore-file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3">
-                <button type="submit">Restore from file</button>
-                <span class="msg" id="rs-msg"></span>
-            </form>
         </div>
     </div>
 </div>

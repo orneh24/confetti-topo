@@ -2353,6 +2353,12 @@ def _():
     second = history.maybe_snapshot(conn, force=True)
     conn.commit()
     need(second is not None and second != first, "a new device must add a snapshot", p)
+    link = {"from": "dev:1", "to": "dev:2", "layer": "bgp", "label": "eBGP AS1 - AS2 Idle", "as_ends": [1, 2], "up": False}
+    shape = lambda **kw: history._shape({"nodes": [], "edges": [dict(link, **kw)]})
+    need(shape() == shape(label="eBGP AS1 - AS2 Active"), "a down session moving between Idle and Active must not count as a map change", p)
+    need(shape() != shape(up=True), "a session coming up must count as a map change", p)
+    need(shape() != shape(as_ends=[1, 3]), "another AS at a session's end must count as a map change", p)
+    need(shape(layer="lldp") != shape(layer="lldp", label="Gi9 - Gi9"), "another cable port must count as a map change", p)
     old = config.SNAPSHOT_INTERVAL_S
     config.SNAPSHOT_INTERVAL_S = 0
     try:
@@ -3964,8 +3970,10 @@ def _page_node(names, body, tmp_name, geo_names=()):
 @check("R72", "a big map's layouts keep a branch together, wrap wide rows, put a node with no AS under its AS, and bend links round nodes")
 def _():
     # Constraint 54.
-    page, p = _page_node(("treeCols", "treePositions"), r"""
+    page, p = _page_node(("treeCols", "treePositions", "autoRoot", "sitePositions", "placeSubnets", "nodeSiteOf", "newSiteBlocks",
+                          "siteSlot", "asRect", "unionRect"), r"""
 var TREE_GAPX = 170, TREE_GAPY = 160, TREE_SUBGAP = 110, BIG_MAP = 20;
+var SITE_GAP = 260, SITE_MAXW = 2400, SITE_COLS = 4, SITE_ROOM = 40, SITE_ROW = 6, SITE_PAD = 34, network = null;
 const treeRows = geo.treeRows, homeGroups = geo.homeGroups, bowOffsets = geo.bowOffsets;
 const node = (id) => ({ id: id, label: id });
 const link = (a, b) => ({ from: a, to: b });
@@ -4003,8 +4011,23 @@ if (!bows.one) { bad.push('a link through a node must bend round it'); }
 if (bows.two !== -bows.one) { bad.push('the links of a pair must bend by the same amount, to the same side'); }
 if (bows.free !== 0) { bad.push('a link with nothing in the way stays straight'); }
 if (JSON.stringify(pos) !== kept) { bad.push('bending must move no node'); }
+// By site: whole new sites come as blocks under the map, and a full row of a known site wraps
+const dev = (i, site, x, y) => Object.assign({ id: 'dev:' + i, label: 'd' + i, site: site }, x === undefined ? {} : { x: x, y: y });
+const old = [dev(1, 'lab', 0, 0), dev(2, 'lab', 170, 0)];
+const fresh = Array.from({ length: 12 }, (_, i) => dev(10 + i, 'a'));
+const data = { nodes: old.concat(fresh), edges: fresh.slice(1).map((n) => link('dev:10', n.id)) };
+const blocks = newSiteBlocks(data);
+if (Object.keys(blocks).length !== 12) { bad.push('every device of a new site gets a place'); }
+if (new Set(Object.values(blocks).map((q) => q.y)).size < 3) { bad.push('a new site must not be one long row'); }
+if (Object.values(blocks).some((q) => q.y <= 0)) { bad.push('new sites go under the map'); }
+if (old[0].x !== 0 || blocks['dev:1']) { bad.push('a placed device must not move'); }
+const row = Array.from({ length: SITE_ROW }, (_, i) => dev(30 + i, 'a', i * 170, 0));
+const next = siteSlot({ nodes: row.concat([dev(40, 'a')]), edges: [] }, dev(40, 'a'), {});
+if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.stringify(next)); }
 """, "place_check.js")
     need("opt.near = adj;" in page, "topology.html: a tree row must know what each node links to", p)
+    need("var added = newSiteBlocks(data);" in page and "added[n.id] || siteSlot(data, n, added)" in page,
+         "topology.html: a By site load must place whole new sites as blocks", p)
     need("homeGroups(" in page, "topology.html: Tidy AS areas must put a node with no AS under its AS", p)
     need("if (groups[asn].some(function (id) { return id.indexOf('dev:') === 0; })) { return; }" in page,
          "topology.html: an AS seen only on unknown nodes gets no block of its own", p)

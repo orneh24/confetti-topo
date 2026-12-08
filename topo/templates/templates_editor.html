@@ -251,8 +251,9 @@ function loadVersions() {
     fetch('/api/templates/' + encodeURIComponent(currentName) + '/versions').then(function (r) { return r.json(); }).then(function (list) {
         var html = '';
         for (var i = 0; i < list.length; i++) {
-            html += '<div class="varrow" data-ctx="version" data-text="' + ctxMenu.attr('v' + list[i].version + ' — ' + list[i].saved_at) +
-                '"><span style="flex:1">v' + list[i].version + ' — ' + esc(list[i].saved_at) + '</span></div>';
+            var saved = new Date(list[i].saved_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+            html += '<div class="varrow" data-ctx="version" data-text="' + ctxMenu.attr('v' + list[i].version + ' — ' + saved) +
+                '"><span style="flex:1">v' + list[i].version + ' — ' + esc(saved) + '</span></div>';
         }
         document.getElementById('versions').innerHTML = html || '<div class="empty">none</div>';
     });

@@ -189,7 +189,8 @@ never saved (`treeOn`). **By site** (`site`) is different: `sitePositions` puts 
 device that has saved places moves into a new group only on Re-arrange or when By site is picked again) in its own block, laid out
 with `treePositions` from the site's `autoRoot`, blocks packed in rows; the places ARE saved and can be dragged, a new device goes
 right of its site's last row, or on a row below when that would run into another site's box (`siteSlot`), a subnet dot goes under
-its lowest device, midway between them when it spans sites (`placeSubnets`), and the page draws a solid box per site under the AS
+its lowest device, midway between them when it spans sites (`placeSubnets`; sites with no placed device at all come as whole blocks under
+the map, `newSiteBlocks`, and a row of 6 takes no more), and the page draws a solid box per site under the AS
 areas (`drawSiteAreas`). On a
 map with more than `BIG_MAP` (20) devices, a browser with no saved choice starts with LLDP, BGP and IPsec shown, plus OSPF when a
 device would be cut off without it (no FILTERED marker, `layersBig`), with Combine links on and, with no saved places, in By site.
@@ -197,6 +198,8 @@ A full By site layout is worked out from every layer, also hidden ones (constrai
 unless it would run through another node: then it bends round it; parallel links curve into their lanes and bend together. The **Combine links** button draws the
 healthy links of a pair as one line (`combineLinks` in `static/mapgeo.js`, constraint 53; the layer colours and state
 labels of those links are then on the line's card only; the default-route arrow stays when the default routes agree).
+The node card lists links in one block per neighbor (name once, then a row per link), neighbors ordered by their worst link. Escape closes an open
+card, but not while typing in a field, not over unsaved text and not while a right-click menu is open.
 Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and below 60 % zoom the vendor mark is dropped (`zoomDetail`).
 The **Labels** dropdown (Default / Hover only / Off, `confetti-topo-label-mode`, per browser) sets when link labels show (`edgeLabel`).
 Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label is readable at any zoom, wrapped when long, and stays inside the map. With a device selected, only its down and flapping
@@ -270,7 +273,8 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   `config_compliant` events on a change between the two, none on the first evaluation. Saving a template re-evaluates its devices.
 - **IPAM** (`ipam.py`, `/ipam`, `/api/ipam/*`): discovery-first, built from `interfaces`; `POST /api/ipam/analyze` rebuilds
   `ipam_findings` (overlapping prefixes, duplicate addresses). `/api/ipam/prefixes` adds `used`, `size` and `free` (`ipam.usable_hosts`);
-  the page has one search box over both tables (an address also matches the prefix that holds it). A **Devices** picker (`confetti-topo-ipam-devices`, tick any number of devices, All / None, a find box) limits both tables and the findings to the ticked devices; a prefix's Used and Free still count every device. **Prefixes in use** is one row per (VRF, network): the VRF is not read from the device (`interfaces.vrf` is never filled) but is the VRF of the interface's connected route (`ipam.VRF_SQL`, global table when there is none), so the analysis ignores overlaps and duplicates across VRFs; a row has sites, use %, up / partly down / down, a duplicate mark (live) and an overlap mark (from the last analysis), a **Site** filter (`confetti-topo-ipam-site`) and an Export CSV of the rows shown. Not handled: free blocks, hierarchy, reserved ranges (Used and Free count only polled devices). Checked by R57.
+  a /32 shows "host" instead of a use bar; an empty findings list says when the last analysis ran (`settings` key
+  `ipam_analyzed_at`, header `X-Analyzed-At`); the page has one search box over both tables (an address also matches the prefix that holds it). A **Devices** picker (`confetti-topo-ipam-devices`, tick any number of devices, All / None, a find box) limits both tables and the findings to the ticked devices; a prefix's Used and Free still count every device. **Prefixes in use** is one row per (VRF, network): the VRF is not read from the device (`interfaces.vrf` is never filled) but is the VRF of the interface's connected route (`ipam.VRF_SQL`, global table when there is none), so the analysis ignores overlaps and duplicates across VRFs; a row has sites, use %, up / partly down / down, a duplicate mark (live) and an overlap mark (from the last analysis), a **Site** filter (`confetti-topo-ipam-site`) and an Export CSV of the rows shown. Not handled: free blocks, hierarchy, reserved ranges (Used and Free count only polled devices). Checked by R57.
 - **Interface error history** (`interface_stats`, `interfaces.input_errors` / `crc_errors`): a sample when the counters change plus one an
   hour, pruned after `TOPO_STATS_RETENTION_DAYS` (7); a counter that goes down (reload) adds nothing to the 24 h growth
   (`ssh.growth`, constraint 33). Rising CRC errors are an `interface_errors` warning event.
@@ -306,6 +310,7 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   card), `PUT /api/devices/<id>/display-name` `{name}` (one line, 64 characters; empty = the hostname). `/api/topology` then gives it
   as the node's `label` and keeps `hostname`; the device search matches both. Only the map shows it. Not offered on unknown nodes, in
   History or in Compare. A stored snapshot keeps the name it was taken with, and a rename alone makes no new snapshot.
+- **Poll results box**: starts folded when no task failed (`fold.byDefault`; the viewer's own Collapse / Expand wins).
 - **Device page status strip**: ping, poll (or "N of M tasks failed"), VPN not supported, sessions, flapping, template drift, interface errors 24 h and ports down, each a link to its box.
 - **Recent changes, flapping and column widths**: a peer, interface or port (device + type + item) that changed `count` times or more within
   `window_min` minutes gets a yellow "flapping" pill in Notes and a line in the details pane (`computeFlaps`, display only, from the events
@@ -314,6 +319,8 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   default 3 within 60). Columns hug their content, Notes takes the rest; a header's right edge drags its width (fixed layout from then on,
   text cut with "..."), double-click it to reset; kept in `confetti-topo-changes-columns`. A "Hide flapping" checkbox leaves the flapping rows out, and the table header stays on screen while the page scrolls (`table.sticky-head`, also on Syslog). Since 2026-11-23 every table works this way (`static/colresize.js`), and a
   right-click on any table offers **Resize (compact)**: each column as narrow as its widest cell (at most 360 px) and the table only as wide as its columns.
+- **Device page default order**: Device, Identifiers, Sources, Poll results, Events, Syslog, sessions, LLDP, VPN, interfaces, routes, drift, config, switch tables, then
+  Credentials, Edit. A browser with a saved layout keeps its own until Reset layout.
 - **Device page layout** works like the dashboard (dashgrid.js with `page: 'device'`, one layout for every device page in
   `confetti-topo-device-layout`; every box has a `data-box`, so it also folds): drag, resize, Reset, Auto sort, Lock. The grid has an even
   number of columns (2 / 4 / 6 by width) so Events and Syslog start half a row each (`.half`). Events, Syslog, LLDP, BGP / OSPF, Interfaces and Routes
@@ -325,7 +332,7 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   **Recent changes** (2026-12-01) has a one-line status strip instead of tiles (`static/statusstrip.js`, chips filter the table), every filter in the URL plus **Copy link**,
   a refresh picker (off / 15 s ... 5 min, paused while the pane is open or the tab hidden), an **Occurred (est.)** column (constraint 58), "Fold repeats" (on): every item with 2 or more
   changes is one row with "N changes" to expand it and a "net unchanged" pill when it ended where it began, a "N rows stand for M changes" note, and a notice when the load limit is hit. The limit is a Settings option ("Recent changes" box, `GET|PUT /api/settings/events-limit`, settings key `events_load_limit`, 500 to 10000, default 1000), also the most `/api/events` ever sends.
-  States are pills from `static/pills.js` (`statePill`) on every page; the Rainbow theme colours a table header by its column group (`th[data-grp]`). Syslog has a severity strip.
+  Subject and Notes show at most two lines (the full text on hover and in the details pane). States are pills from `static/pills.js` (`statePill`) on every page; the Rainbow theme colours a table header by its column group (`th[data-grp]`). Syslog has a severity strip.
   The Devices page keeps its own filter chips and has a **Flapping sessions** chip (`/api/devices` gives `flapping`, the count of the device's flapping BGP sessions) and a "flapping" pill in its Poll column. Before 2026-12-01 the changes of one flapping item were one row only when flapping. **Syslog** has 7 and 14 day
   windows, a count per severity and "Load older messages" (the server answers 2000 rows at most; the 15 s refresh waits while older rows are shown). Backups and the Settings
   credentials table have a filter box (`static/tablefilter.js`, `data-filter-table`; a bulk apply only touches the rows shown). On the topology, By site has "Bundle site links":
@@ -350,9 +357,10 @@ Backups, Settings (last). On the **Classic** layout IPAM, Templates and Backups 
 ### Topology history
 
 `app/history.py`: the poller tick (every `TOPO_SNAPSHOT_INTERVAL_S`, default 300; 0 = off) builds the whole map and stores it in
-`topology_snapshots` only when its shape (nodes, links, link up/down, reachable) differs from the newest snapshot; snapshots older
+`topology_snapshots` only when its shape (nodes, links, link up/down, reachable) differs from the newest snapshot (a BGP, OSPF or IPsec
+link counts by its AS and up/down, not its state word, so a down peer going Idle/Active adds nothing); snapshots older
 than `TOPO_SNAPSHOT_RETENTION_DAYS` (14) are pruned. `GET /api/topology/snapshots` (list, newest first) and
-`GET /api/topology/snapshots/<id>` are read-only. The topology page's History dropdown shows one with a banner and "Back to live".
+`GET /api/topology/snapshots/<id>` are read-only. The topology page's History dropdown shows one with a banner and "Back to live" (both fit the map again).
 A snapshot is the `/api/topology` answer, so it holds nothing the page does not already show.
 
 **Compare** (its own toolbar row, folded away until asked for; `buildCompare` and `matchEdges` in `static/compare.js`, browser only, no API of its own, nothing stored; constraint 41): From (Off or a
@@ -368,6 +376,9 @@ Compare and History exclude each other. While either is on (`readOnlyView`), no 
 ### Dashboard
 
 `templates/dashboard.html`, browser only. (Changed 2026-11-30.)
+- A checker turned off by its setting reads "off" in Services (`/api/health` `ping_enabled`), not down. The Role column here, on Devices and on the
+  device page shows `device_type` (from role, model, hostname and platform, `device_row`) when the stored role is the default `router`; the map's
+  LLDP-description Linux rule is not applied there.
 - **Summary tiles** show in every layout and are links: Devices opens the Devices page; Poll failing and Not answering ping show the
   Devices widget with "Problems only" for this view (the saved choice is not changed); Sessions down and Server open their widgets.
 - **Default arrangement**: page CSS only (container queries on the widget grid, at most 5 columns). A saved layout and "Reset layout"
@@ -473,7 +484,7 @@ Two entry points:
   disagreeing with what's on file. `mgmt_ip`/`hostname` drift discovered by polling updates freely.
 
 Ambiguity is **never** auto-resolved. The operator merges via `POST /api/devices/<id>/merge` (see the
-`/conflicts` page), which re-points every child table at the survivor and deletes the loser.
+`/conflicts` page: it lists the matched devices, with a **Keep <name>** button each when there are two or more), which re-points every child table at the survivor and deletes the loser.
 
 ### Updating a deployed VM, backups
 
@@ -699,7 +710,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     `Invalid input`, so `ssh.run_tasks` drops the `vlans` task unless `_is_switch`; PAN-OS has none. A switch always has VLAN 1,
     so an empty VLAN parse is a failure, not a real answer (constraint 14); a `%` answer fails all four tasks (the `mac` task also keeps nothing on an empty parse). Checked by R34.
 20. **Topology history is written only when the map changed, pruned by age, read-only over the API, and holds no secrets.** A snapshot
-    is the `/api/topology` data and nothing else (no credentials, no device output). An unchanged map adds no row, and
+    is the `/api/topology` data and nothing else (no credentials, no device output). An unchanged map adds no row (a session's state word
+    alone is not a change), and
     `TOPO_SNAPSHOT_INTERVAL_S=0` stores nothing. A history failure must never stop the poller tick. Checked by R35.
 21. **The URL of the other Confetti project is only a link target: http(s) with a host, validated on write, fetched only by the syslog pull.** The Settings page
     keeps the Traffic URL (`settings` key `url_traffic`, `GET|PUT /api/settings/links`); a value that is not

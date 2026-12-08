@@ -259,6 +259,7 @@ def api_health():
         "services": services,
         "poller_running": poller.is_running(),
         "reach_running": reach.is_running(),
+        "ping_enabled": config.PING_ENABLED,
         "syslog_listening": syslog_server.is_listening(),
         "discovery": discovery.status(),
         "load_avg": _load_avg(),
@@ -380,6 +381,8 @@ def device_row(r):
     d["last_poll_ok"] = db.iso(d["last_poll_ok"]) if d.get("last_poll_ok") else None
     if d.get("last_ping_at"):
         d["last_ping_at"] = db.iso(d["last_ping_at"])
+    # The map's guess from these fields (a switch added with the default role "router" is still shown as a switch).
+    d["device_type"] = topology.device_type(d.get("role"), d.get("model"), d.get("hostname"), d.get("platform"))
     return d
 
 
@@ -1325,6 +1328,11 @@ def api_conflicts():
     for r in rows:
         d = dict(r)
         d["seen_at"] = db.iso(d["seen_at"])
+        d["devices"] = []
+        for did in [x.strip() for x in d["device_ids"].split(",") if x.strip().isdigit()]:
+            dev = conn.execute("SELECT hostname, mgmt_ip FROM devices WHERE id = ?", (int(did),)).fetchone()
+            d["devices"].append({"id": int(did), "gone": dev is None,
+                                 "hostname": dev["hostname"] if dev else None, "mgmt_ip": dev["mgmt_ip"] if dev else None})
         out.append(d)
     return jsonify(out)
 
