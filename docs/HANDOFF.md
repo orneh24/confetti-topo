@@ -1,5 +1,27 @@
 # confetti-topo — handoff
 
+## UX pass over all pages (2026-12-08)
+
+Commit `49380cd` (confetti-traffic `a5e588d` for the shared `confetti-links.js`), pushed to `main`. Browser only plus small
+API additions; no new device command, no schema change. R35 and R72 extended (both shown red without their fix; the two
+`load()` wiring lines added to R72 afterwards were not).
+
+Changed: map history ignores a session's state word; role shows switch / firewall where the stored role is `router`;
+Conflicts shows device names with "Keep <name>"; ping checker "off"; IPAM /32 "host" and last analysis time; device page
+order, Poll results folded when nothing failed; Settings order; map card grouped by neighbor, Escape; By site places new
+sites as blocks and wraps rows of 6; Back to live fits again; two-line Subject and Notes; readable times; Traffic button.
+
+Expect: one "no change in nodes or links" map history entry after the update; a browser with a saved device page layout
+keeps its old order until Reset layout; long By site rows already saved stay until By site is picked again.
+
+Tested in Chrome on the dev database (read-only; By site not used) and a 64-device mock lab: every page, the three map
+layouts, and a sample of themes and page layouts. A conflict merge on the mock only.
+Not tested: Syslog "Load older"; real Export downloads; dashboard column chooser, lock, reset and dragging; saving settings;
+database restore; Poll now / Collect now; MS-DOS row cursor keys; a new device added to an existing By site site (check
+only); the VM. The final README images were not looked at except by the leak scan (GIF frames sampled).
+Open: the image run reported wrong colours and squashed frames in the demo GIF (not verified), and a red syslog dot when
+UDP 514 is busy. Branch `roadmap-streaming` is one commit behind `main`.
+
 ## Map: the rest of the large-map findings (2026-12-01)
 
 Constraints 54-57, checks R72-R75, each proven red in a scratch copy.
