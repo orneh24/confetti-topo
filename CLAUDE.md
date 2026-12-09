@@ -348,8 +348,8 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   against a real vCenter; it has no page, only the API.
 
 Menu order (one list in `base.html`, `all_pages`): Dashboard, Topology, Devices, Conflicts (see below), Recent changes, Syslog, IPAM, Templates,
-Backups, VPN tunnels, BGP peers, OSPF neighbors (the Overview pages, below), Settings (last). On the **Classic** layout IPAM, Templates and Backups are a second row labelled Tools (`.nav-row-tools`, shown only while no
-`data-layout` is set); the other layouts list them with the rest. The MS-DOS Go menu hotkeys are 1-9 for the first nine, 0 for the last
+Backups, VPN tunnels, BGP peers, OSPF neighbors (the Overview pages, below), Settings (last). On the **Standard** layout (key `classic`; Settings > Look can make it Modern for every browser, constraint 62) IPAM, Templates and Backups are a second row labelled Tools (`.nav-row-tools`, shown only while no
+`data-layout` is set, so not on Modern); the other layouts list them with the rest. The MS-DOS Go menu hotkeys are 1-9 for the first nine, 0 for the last
 (Settings) and the label's first letter for the rest. Conflicts moves with the open count (`app._open_conflicts`, a context processor): with open conflicts it is
 "Conflicts (N)", highlighted yellow (`.nav-attn`, every layout) in its place after Devices; with none it is the last entry, after Settings
 (then it has hotkey 0). R6 checks both.
@@ -357,7 +357,7 @@ Backups, VPN tunnels, BGP peers, OSPF neighbors (the Overview pages, below), Set
 ### Overview pages (added 2026-12-09)
 
 `/overview/vpn`, `/overview/bgp`, `/overview/ospf` (`tools_routes.overview_page`, `templates/overview.html`, `static/overview.js`): every IPsec tunnel, BGP peer or
-OSPF neighbor of every device in one table, read from `GET /api/vpn`, `GET /api/adjacencies` and `GET /api/devices` (which now also gives `display_name`). On Classic they
+OSPF neighbor of every device in one table, read from `GET /api/vpn`, `GET /api/adjacencies` and `GET /api/devices` (which now also gives `display_name`). On Standard they
 are a second group, labelled Overview, on the Tools row (`.nav-row-gap`); the other layouts list them before Settings (Terminal hotkeys v, b, o). Live filters, all
 combined: one search box (every word must match, any order: the device's hostname and map name, its peer's names, and any value in the row), a filter box or list
 under each heading, and chips with counts (VPN Up / Down; BGP Established / Not established / Flapping / iBGP / eBGP; OSPF Full / Not full). The filters are
@@ -569,7 +569,7 @@ topo/
                          + dashboard (widgets: system, services, activity, devices, events, sessions down, open conflicts, unknown LLDP neighbors, map changes; the Devices widget has click-to-sort headings and a Columns chooser, kept in `confetti-topo-dashboard-devices`; every widget has a Collapse / Expand button (fold.js), and dashgrid.js re-runs Auto sort when one is folded or opened), devices, device, changes (Recent changes: filter bar, summary tiles, sortable events table with type/change/before/after from `events.describe()`, banded per device, details pane, right-click menu), topology, syslog, conflicts, settings, ipam, alerts, templates_editor (CodeMirror in static/vendor/codemirror), find, backups, each `{% extends "base.html" %}`
   static/theme.css     — the ONE place colours live (Dark, Light,
                          Rainbow; the Terminal green theme was removed). Pages must not define their own :root colours
-  static/layout.css    — Classic, Modern, Retro 95, Terminal (the MS-DOS layout, key `msdos`, shown as "Terminal"; it has two colour variants, MS-DOS (blue) and Neon Green: `data-variant="green"` on `:root`, a header dropdown shown only in MS-DOS, saved in `confetti-topo-dos-variant`; it also has a keyboard layer:
+  static/layout.css    — Standard (no `data-layout`), Modern (`data-layout="modern"`, set by Settings > Look through `<html data-base-layout>`, not in the header list), Retro 95, Terminal (the MS-DOS layout, key `msdos`, shown as "Terminal"; it has two colour variants, MS-DOS (blue) and Neon Green: `data-variant="green"` on `:root`, a header dropdown shown only in MS-DOS, saved in `confetti-topo-dos-variant`; it also has a keyboard layer:
                          base.html's .dos-menubar / .dos-fkeys / .dos-help, a row cursor, and one keydown IIFE at
                          the end of theme.js that does nothing in any other layout; same block as in confetti-traffic). Loaded AFTER theme.css
   static/confetti-links.js — the header shortcut buttons to the other Confetti projects (URLs from the Settings page, `GET /api/settings/links`); opens in a new tab; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
@@ -920,6 +920,13 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     stored setting; a peer name comes from the existing query-time match (constraints 12, 37); the search, chips and column filters are all ANDed
     (`overview.js`, `matches`). Checked by R79.
 
+62. **Modern is one server-wide setting, not a browser choice.** `settings` key `ui_base_layout` (`standard` default, or `modern`;
+    `GET|PUT /api/settings/base-layout`, anything else is a 400 and changes nothing) reaches every page as `<html data-base-layout>`
+    (`app.base_layout`, a context processor) so the first paint is right. The header Layout list is Standard (key `classic`, renamed
+    from Classic), Retro 95 and Terminal: Standard shows the base look, Retro 95 and Terminal win per browser. `theme.js`
+    `applyLayout` maps `classic` (and an old saved `modern`) to the base, `layoutKey()` maps Modern back to `classic`, so
+    `modern` is never saved as a browser choice or shuffled. Checked by R80 (and R65 for Shuffle).
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -947,7 +954,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); the next constraint (62) takes `R80`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); the next constraint (63) takes `R81`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

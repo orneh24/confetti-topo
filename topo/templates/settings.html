@@ -73,6 +73,19 @@ h3.sub-head { font-size: 13px; margin: 14px 0 6px; padding-top: 10px; border-top
         </div>
     </div>
     <div class="section">
+        <div class="section-header"><span>Look</span></div>
+        <div class="section-body">
+            <form class="form-grid" onsubmit="saveBaseLayout(); return false;">
+                <label for="base-layout">Layout for every browser</label>
+                <select id="base-layout"><option value="standard">Standard</option><option value="modern">Modern</option></select>
+            </form>
+            <div class="hint">Standard is the top menu with the Tools row. Modern is a menu down the left side, summary tiles and rounded cards.
+                It applies to every browser that shows the Standard layout; Retro 95 and Terminal are still picked per browser in the header and win over this.
+                Default Standard.</div>
+            <button type="button" onclick="saveBaseLayout()">Save</button><span class="msg" id="base-layout-msg"></span>
+        </div>
+    </div>
+    <div class="section">
         <div class="section-header"><span>Recent changes</span></div>
         <div class="section-body">
             <form id="flap-form" class="form-grid" onsubmit="saveFlap(); return false;">
@@ -469,6 +482,29 @@ function saveFlap() {
     });
 }
 
+function loadBaseLayout() {
+    fetch('/api/settings/base-layout').then(function (r) { return r.json(); }).then(function (b) {
+        document.getElementById('base-layout').value = b.layout;
+    });
+}
+
+function saveBaseLayout() {
+    fetch('/api/settings/base-layout', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layout: document.getElementById('base-layout').value }),
+    }).then(function (r) {
+        return r.json().then(function (data) { return { ok: r.ok, data: data }; });
+    }).then(function (res) {
+        say('base-layout-msg', res.ok, res.ok ? 'saved' : (res.data.error || 'save failed'));
+        if (res.ok) {   // show it here at once; other pages and browsers pick it up on their next load
+            document.documentElement.setAttribute('data-base-layout', res.data.layout);
+            applyLayout(layoutKey());
+            syncLayoutSelect();
+        }
+        loadBaseLayout();
+    });
+}
+
 function saveLldp() {
     var f = document.getElementById('lldp-form');
     fetch('/api/settings/lldp-matching', {
@@ -511,7 +547,7 @@ document.documentElement.setAttribute('data-ctx', 'page');
 ctxMenu.register('page', function (el, ev) {
     if (ev.target.closest('.header, .side-nav, .taskbar, .dos-menubar, .dos-fkeys, .dos-help, .page-footer')) { return null; }
     return { title: 'Settings', items: [
-        { label: 'Reload all sections', action: function () { loadDefaults(); loadLinks(); loadTrafficImport(); loadSyslogPull(); loadLldp(); loadFlap(); loadDevices(); } },
+        { label: 'Reload all sections', action: function () { loadDefaults(); loadLinks(); loadTrafficImport(); loadSyslogPull(); loadLldp(); loadFlap(); loadBaseLayout(); loadDevices(); } },
         { label: 'Select all devices', action: function () { selectAll(true); } },
         { label: 'Unselect all devices', action: function () { selectAll(false); } },
     ] };
@@ -523,6 +559,7 @@ loadTrafficImport();
 loadSyslogPull();
 loadLldp();
 loadFlap();
+loadBaseLayout();
 loadDevices();
 loadBackups();
 ctxMenu.register('backup', function (tr) {

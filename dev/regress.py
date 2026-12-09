@@ -3544,7 +3544,7 @@ function openPage(store, layouts) {
 }
 const expire = (store) => { now = JSON.parse(store[KEY]).until + 1; };
 function judge(name, seen, repeats) {
-  ['classic', 'modern', 'retro95', 'msdos'].forEach((l) => { if (!seen[l]) { bad.push(name + ': ' + l + ' is never picked'); } });
+  ['classic', 'retro95', 'msdos'].forEach((l) => { if (!seen[l]) { bad.push(name + ': ' + l + ' is never picked'); } });
   if (repeats) { bad.push(name + ': the same layout twice in a row, ' + repeats + ' times'); }
 }
 function run(name, own, step) {
@@ -4543,6 +4543,70 @@ console.log(JSON.stringify(bad));
     r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         p.append("overview.js did not run: " + r.stderr.strip()[-300:])
+    else:
+        p += json.loads(r.stdout.strip().splitlines()[-1])
+    return p
+
+
+@check("R80", "the base layout is one server setting: Standard by default, Modern only from Settings, a bad value is a 400, every page carries it, and the header list has no Modern")
+def _():
+    # Constraint 62.
+    p = []
+    m, conn = fresh_db()
+    conn.close()
+    c = m["appmod"].app.test_client()
+    url = "/api/settings/base-layout"
+    need(c.get(url).get_json()["layout"] == "standard", "the default base layout is not standard", p)
+    need('data-base-layout="standard"' in c.get("/").get_data(as_text=True), "a page does not carry data-base-layout", p)
+    for bad in ({"layout": "classic"}, {"layout": "retro95"}, {"layout": ""}, {"layout": 1}, {}, [], "modern"):
+        need(c.put(url, json=bad).status_code == 400, "accepted %r" % (bad,), p)
+    need(c.get(url).get_json()["layout"] == "standard", "a refused value changed the setting", p)
+    need(c.put(url, json={"layout": "modern"}).status_code == 200, "modern was refused", p)
+    need('data-base-layout="modern"' in c.get("/settings").get_data(as_text=True), "the page does not say modern after the setting", p)
+    c.put(url, json={"layout": "standard"})
+    need('data-base-layout="standard"' in c.get("/devices").get_data(as_text=True), "standard was not restored", p)
+    js = read("topo/static/theme.js")
+    need("['modern'" not in js, "static/theme.js: Modern is back in the header Layout list", p)
+    node = shutil.which("node")
+    if not node:
+        raise Skip("no node: static/theme.js applyLayout was not run (the other parts passed)")
+    script = "const head = %s;\n" % json.dumps(js) + r"""
+const vm = require('vm');
+const bad = [];
+function page(base, saved) {
+  const attrs = { 'data-base-layout': base };
+  const store = saved ? { 'confetti-topo-layout': saved } : {};
+  const quiet = () => {};
+  const el = { getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = v; },
+               removeAttribute: (k) => { delete attrs[k]; } };
+  const ctx = { document: { documentElement: el, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [],
+                            addEventListener: quiet, dispatchEvent: quiet, body: null, readyState: 'loading' },
+    localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: quiet },
+    matchMedia: () => ({ matches: false, addEventListener: quiet }), setTimeout: quiet, clearTimeout: quiet, setInterval: quiet,
+    Event: function () {}, Date, Math, JSON, console, fetch: () => new Promise(quiet), addEventListener: quiet, location: {}, navigator: {} };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(head, ctx);
+  return { shown: () => attrs['data-layout'] || 'standard', store, run: (s) => vm.runInContext(s, ctx) };
+}
+if (page('modern', null).shown() !== 'modern') bad.push('no saved layout with base modern must show modern');
+if (page('modern', 'classic').shown() !== 'modern') bad.push('Standard picked with base modern must show modern');
+if (page('modern', 'modern').shown() !== 'modern') bad.push('an old saved modern with base modern must show modern');
+if (page('standard', 'modern').shown() !== 'standard') bad.push('an old saved modern with base standard must show Standard');
+if (page('standard', null).shown() !== 'standard') bad.push('base standard must show Standard');
+if (page('modern', 'retro95').shown() !== 'retro95') bad.push('Retro 95 must win over base modern');
+if (page('modern', 'msdos').shown() !== 'msdos') bad.push('Terminal must win over base modern');
+const pg = page('modern', null);
+pg.run("setLayout('classic')");
+if (pg.store['confetti-topo-layout'] !== 'classic') bad.push('Standard on a modern base must be saved as classic, not modern: ' + pg.store['confetti-topo-layout']);
+console.log(JSON.stringify(bad));
+"""
+    tmp = os.path.join(TMP, "r80.js")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(script)
+    r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        p.append("static/theme.js did not run: " + r.stderr.strip()[-300:])
     else:
         p += json.loads(r.stdout.strip().splitlines()[-1])
     return p

@@ -24,7 +24,7 @@ CDN.
 - Colours live **only** in `static/theme.css` (a dark `:root` plus one `:root[data-theme=NAME]` block per
   theme). A page must not define its own `:root` colours; use the CSS variables. A new theme = one block in
   `theme.css` + one entry in the `THEMES` list in `theme.js`.
-- `static/layout.css` carries the structure and the four layouts (Classic, Modern, Retro 95, MS-DOS; MS-DOS has two
+- `static/layout.css` carries the structure and the four layouts (Standard, Modern (a Settings choice for every browser, `<html data-base-layout>`), Retro 95, MS-DOS; MS-DOS has two
   colour variants, blue and Neon Green, `data-variant="green"`). It loads **after** `theme.css` on purpose. Use `.section > .section-header + .section-body`, not
   your own card CSS.
 - Collapsible boxes: give a `.section` `data-fold="<id>"` (add `data-fold-default="closed"` to start folded); `static/fold.js` adds the button and keeps the choice in `confetti-topo-folded`. A Columns chooser is `colPick.attach(table, btn, key, hiddenIdx)` (`static/colpick.js`). Extra header buttons go in `.hdr-actions`.

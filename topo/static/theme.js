@@ -105,20 +105,26 @@ function themeColor(name) {
 
 // Layout picker. A layout is CSS keyed on :root[data-layout=NAME] (layout.css)
 // plus a few elements only it shows; the data and scripts are the same in all
-// of them. Classic is the default and has no attribute. Third field: the
+// of them. Standard (key 'classic') is the default; it shows the server-wide base look chosen on the Settings page
+// (<html data-base-layout>, 'standard' or 'modern'), so it has no attribute or data-layout="modern". Third field: the
 // layout brings its own colours, so the theme picker is disabled while it is
 // on (the saved theme is kept for the other layouts).
 var LAYOUTS = [
-    ['classic', 'Classic'],
-    ['modern', 'Modern'],
+    ['classic', 'Standard'],
     ['retro95', 'Retro 95', true],
     ['msdos', 'Terminal', true],   // the MS-DOS layout; its key stays 'msdos' (saved choices, CSS)
 ];
 
 function applyLayout(name) {
     var known = LAYOUTS.some(function (l) { return l[0] === name; });
-    if (!known || name === 'classic') document.documentElement.removeAttribute('data-layout');
-    else document.documentElement.setAttribute('data-layout', name);
+    if (known && name !== 'classic') document.documentElement.setAttribute('data-layout', name);
+    else if (document.documentElement.getAttribute('data-base-layout') === 'modern') document.documentElement.setAttribute('data-layout', 'modern');
+    else document.documentElement.removeAttribute('data-layout');
+}
+// The layout key on screen as the picker knows it: Modern is the Standard layout with the Settings base look.
+function layoutKey() {
+    var l = document.documentElement.getAttribute('data-layout');
+    return !l || l === 'modern' ? 'classic' : l;
 }
 // MS-DOS has colour variants: the same layout, menu bar and keys, another palette (layout.css, data-variant on
 // :root). Blue is the default and has no attribute. The picker is only shown while the Terminal layout (key msdos) is on.
@@ -168,12 +174,12 @@ function syncVariantSelect() {
 
 function setLayout(name) {
     applyLayout(name);
-    try { localStorage.setItem('confetti-topo-layout', document.documentElement.getAttribute('data-layout') || 'classic'); } catch (e) {}
+    try { localStorage.setItem('confetti-topo-layout', layoutKey()); } catch (e) {}
     // While shuffling, a hand pick holds until the next change (and a reload).
     if (shuffling) {
         try {
             var st = JSON.parse(localStorage.getItem('confetti-topo-theme-shuffle'));
-            if (st) { st.layout = document.documentElement.getAttribute('data-layout') || 'classic'; localStorage.setItem('confetti-topo-theme-shuffle', JSON.stringify(st)); }
+            if (st) { st.layout = layoutKey(); localStorage.setItem('confetti-topo-theme-shuffle', JSON.stringify(st)); }
         } catch (e) {}
     }
     syncLayoutSelect();
@@ -191,7 +197,7 @@ function syncLayoutSelect() {
             sel.appendChild(o);
         });
     }
-    sel.value = document.documentElement.getAttribute('data-layout') || 'classic';
+    sel.value = layoutKey();
     var own = LAYOUTS.some(function (l) { return l[0] === sel.value && l[2]; });
     var themeSel = document.getElementById('theme-select');
     if (themeSel) {
@@ -209,7 +215,7 @@ function shuffleLayout(st) {
     if (names.indexOf(st.layout) < 0) {
         // Avoid the last shuffled layout. Not the one on screen: during a page load that is the viewer's own saved
         // layout, which would then never be picked. With no earlier pick, what is on screen is what changes.
-        var cur = names.indexOf(st.last) >= 0 ? st.last : document.documentElement.getAttribute('data-layout') || 'classic';
+        var cur = names.indexOf(st.last) >= 0 ? st.last : layoutKey();
         var pick;
         do { pick = names[Math.floor(Math.random() * names.length)]; } while (pick === cur);
         st.layout = pick;

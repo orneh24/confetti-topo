@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-base-layout="{{ base_layout }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,17 +15,17 @@
 {# Conflicts: with open conflicts it is "Conflicts (N)", highlighted (nav-attn), in its own place; with none it moves to the very end. #}
 {% set conflicts_page = ('/conflicts', 'Conflicts (%d)' % open_conflicts if open_conflicts else 'Conflicts') %}
 {% set main_pages = [('/', 'Dashboard'), ('/topology', 'Topology'), ('/devices', 'Devices')] + ([conflicts_page] if open_conflicts else []) + [('/changes', 'Recent changes'), ('/syslog', 'Syslog')] %}
-{# IPAM, Templates and Backups: Classic shows them on their own row (Tools) under the first row; every other layout lists
+{# IPAM, Templates and Backups: Standard shows them on their own row (Tools) under the first row; every other layout lists
    them with the rest. Settings is last (all_pages), except that Conflicts with nothing open comes after it. #}
 {% set tools_pages = [('/ipam', 'IPAM'), ('/templates', 'Templates'), ('/backups', 'Backups')] %}
-{# Overview: one page per protocol type, all devices in one table (Classic: its own row under Tools). #}
+{# Overview: one page per protocol type, all devices in one table (Standard: on the Tools row). #}
 {% set overview_pages = [('/overview/vpn', 'VPN tunnels'), ('/overview/bgp', 'BGP peers'), ('/overview/ospf', 'OSPF neighbors')] %}
 {% set all_pages = main_pages + tools_pages + overview_pages + [('/settings', 'Settings')] + ([] if open_conflicts else [conflicts_page]) %}
 {% set attn = '/conflicts' if open_conflicts else '' %}
 {% set here = '/' if request.path == '/' else (request.path.rstrip('/') if request.path.startswith('/overview/') else '/' + request.path.strip('/').split('/')[0]) %}
 <body class="{% block body_class %}{% endblock %}">
 
-<!-- Modern layout only: a menu down the left side. Hidden in the others. -->
+<!-- Modern layout only (Settings > Look sets it for every browser): a menu down the left side. Hidden in the others. -->
 <nav class="side-nav" aria-label="Pages">
     <div class="side-brand"><span class="side-mark"></span>Confetti Topo</div>
     {% for path, label in all_pages %}
@@ -56,7 +56,7 @@
     </div>
 </div>
 
-<!-- Classic layout only: IPAM, Templates, Backups and the Overview pages (every VPN tunnel, BGP peer, OSPF neighbor in one table) on a second row. Hidden in the other layouts, which list them in the header or menu. -->
+<!-- Standard layout only: IPAM, Templates, Backups and the Overview pages (every VPN tunnel, BGP peer, OSPF neighbor in one table) on a second row. Hidden in the other layouts, which list them in the header or menu. -->
 <div class="nav-row-tools" aria-label="Tools and Overview pages">
     <span class="nav-row-label">Tools</span>
     {% for path, label in tools_pages %}
@@ -132,7 +132,7 @@
         <div class="dos-drop" role="menu">
             <button type="button" data-act="refresh" data-key="r"><span class="dos-hot">R</span>eload page</button>
             <button type="button" data-act="rain" data-key="m"><span class="dos-hot">M</span>ake it rain!</button>
-            <button type="button" data-act="classic" data-key="c"><span class="dos-hot">C</span>lassic layout</button>
+            <button type="button" data-act="classic" data-key="s"><span class="dos-hot">S</span>tandard layout</button>
         </div>
     </div>
     <div class="dos-menu" data-menu="g">

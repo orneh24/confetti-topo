@@ -66,6 +66,24 @@ def _open_conflicts():
     return {"open_conflicts": n}
 
 
+BASE_LAYOUT_KEY = "ui_base_layout"
+BASE_LAYOUTS = ("standard", "modern")
+
+
+def base_layout(conn):
+    """The look every browser starts with: Standard (the default) or Modern. Retro 95 and Terminal are per browser and win."""
+    try:
+        v = db.get_setting(conn, BASE_LAYOUT_KEY)
+    except Exception:
+        return "standard"          # a page must never break on this
+    return v if v in BASE_LAYOUTS else "standard"
+
+
+@app.context_processor
+def _base_layout():
+    return {"base_layout": base_layout(db.get_db())}
+
+
 @app.teardown_appcontext
 def _close_db(exc):
     db.close_db(exc)
@@ -810,6 +828,24 @@ def api_put_events_limit():
     db.set_setting(conn, EVENTS_LIMIT_KEY, str(v))
     conn.commit()
     return jsonify({"limit": v, "min": EVENTS_LIMIT_MIN, "max": EVENTS_LIMIT_MAX})
+
+
+@app.route("/api/settings/base-layout", methods=["GET"])
+def api_get_base_layout():
+    return jsonify({"layout": base_layout(db.get_db()), "choices": list(BASE_LAYOUTS)})
+
+
+@app.route("/api/settings/base-layout", methods=["PUT"])
+def api_put_base_layout():
+    """Body {"layout": "standard"|"modern"}; anything else is a 400 and changes nothing."""
+    data = request.get_json(force=True, silent=True)
+    v = data.get("layout") if isinstance(data, dict) else None
+    if v not in BASE_LAYOUTS:
+        return jsonify({"error": "layout must be one of: " + ", ".join(BASE_LAYOUTS)}), 400
+    conn = db.get_db()
+    db.set_setting(conn, BASE_LAYOUT_KEY, v)
+    conn.commit()
+    return jsonify({"layout": v, "choices": list(BASE_LAYOUTS)})
 
 
 @app.route("/api/settings/flap-display", methods=["GET"])

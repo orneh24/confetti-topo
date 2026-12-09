@@ -10,6 +10,7 @@ after any UI change or rename so the README never shows an old look.
 """
 
 import io
+import json
 import socket
 import os
 import subprocess
@@ -37,7 +38,7 @@ PORT = free_port()
 BASE = "http://127.0.0.1:{}".format(PORT)
 SIZE = {"width": 1280, "height": 1000}
 
-THEMES = ["light", "terminal", "dark", "rainbow"]      # themes.png, in order
+THEMES = ["light", "dark", "rainbow"]      # themes.png, in order
 LAYOUTS = ["classic", "modern", "retro95", "msdos", "msdos:green"]        # layouts.png, in order ("layout:variant")
 TOUR = ["/", "/devices", "/devices/1", "/changes", "/topology", "/conflicts"]
 
@@ -52,11 +53,22 @@ def wait_for_server():
     sys.exit("server did not start")
 
 
+def set_base_layout(name):
+    """Modern is a server-wide setting (Settings > Look), not a browser choice: set it on the scratch server."""
+    req = urllib.request.Request(BASE + "/api/settings/base-layout", data=json.dumps({"layout": name}).encode(),
+                                 method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=5).read()
+
+
 def shot(browser, path, theme="dark", layout="classic", wait_ms=900, size=SIZE):
     """One screenshot as a PIL image, in a fresh browser context that is closed again
     (open contexts keep polling /api/health and starve the server). Saved theme and
     layout are set in localStorage first. A layout may carry a variant: "msdos:green"."""
     layout, _, variant = layout.partition(":")
+    modern = layout == "modern"            # Standard in the browser, Modern from the server setting
+    if modern:
+        layout = "classic"
+    set_base_layout("modern" if modern else "standard")
     context = browser.new_context(viewport=size)
     page = context.new_page()
     page.add_init_script(
@@ -86,7 +98,7 @@ def main():
     db_path = os.path.join(tmp, "mock-lab.db")
     subprocess.run([sys.executable, os.path.join(HERE, "seed_mock_lab.py"), db_path], check=True)
 
-    env = dict(os.environ, TOPO_DB_PATH=db_path, TOPO_PORT=str(PORT), TOPO_PING_ENABLED="false")
+    env = dict(os.environ, TOPO_DB_PATH=db_path, TOPO_PORT=str(PORT), TOPO_PING_ENABLED="false", TOPO_SYSLOG_ENABLED="false")
     server = subprocess.Popen([sys.executable, os.path.join(TOPO, "serve.py")], cwd=TOPO, env=env)
     try:
         wait_for_server()

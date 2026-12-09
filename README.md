@@ -10,7 +10,7 @@ confetti-topo never writes to a device.
 It also keeps the inventory around the map: IPAM, config templates a router can pull, running-config backups
 with drift checks and syslog. Those came from the former confetti-butler project,
 which was merged into this project; they are the IPAM and Templates pages (a second menu row in the
-Classic layout, labelled Tools). The look follows the hub UI of the sibling project
+Standard layout, labelled Tools). The look follows the hub UI of the sibling project
 [confetti-traffic](https://github.com/orneh24/confetti-traffic).
 
 ![Tour of confetti-topo: dashboard, devices, a device page, recent changes, topology, conflicts, then the colour themes, the layouts and the Confetti button](docs/img/confetti-topo-demo.gif)
@@ -86,7 +86,7 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
 
 ![The dashboard in three themes: Light, Dark and Rainbow](docs/img/themes.png)
 
-![The dashboard in four layouts: Classic, Modern, Retro 95 and Terminal (MS-DOS blue, and the Neon Green variant)](docs/img/layouts.png)
+![The dashboard in four layouts: Standard, Modern (a Settings choice for every browser), Retro 95 and Terminal (MS-DOS blue, and the Neon Green variant)](docs/img/layouts.png)
 
 The Terminal layout can be driven from the keyboard: F10 or Alt for the menu bar, Up/Down and Enter on table
 rows, F6 between panels, F1 for the list.
