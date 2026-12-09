@@ -117,6 +117,10 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     </div>
     <div class="tb-group" role="group" aria-label="Look">
     <span class="tb-label">Look</span>
+    <label class="hist-label" title="Hierarchical: a tree from the best connected device, one row per hop (not saved); left to right turns it on its side. By site: each site in its own box; these places are saved and can be dragged. Free: the saved places. Only this browser remembers the choice">Layout
+        <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="tree" selected>Hierarchical</option><option value="tree-lr">Hierarchical (left to right)</option><option value="site">By site</option><option value="free">Free</option></select></label>
+    <label class="hist-label" id="bundle-label" style="display:none" title="By site only: the links between two sites are drawn as one line with a count. Click that line, or select a device, to see its links. A session that is down is always drawn. Only this browser remembers it">
+        <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle site links</label>
     <button class="active" id="icons-btn" aria-pressed="true" onclick="toggleIcons(this)" title="Draw devices as icons with a vendor mark. Off: plain boxes for every device">Device icons</button>
     <button class="active" id="vendor-btn" aria-pressed="true" onclick="toggleVendor(this)" title="Show the vendor mark and name beside each device icon">Vendor icons</button>
     <button class="active" id="as-btn" aria-pressed="true" onclick="toggleAsAreas(this)" title="Draw a box around the routers of each BGP AS (needs BGP shown)">AS areas</button>
@@ -126,10 +130,6 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <select id="width-sel" onchange="setLineWidth(this.value)"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
     <label class="hist-label" title="Link labels. Default: BGP and OSPF labels always show, LLDP, subnet and default-route labels on hover. Hover only: every label on hover or selection. Off: no labels. Only this browser remembers it">Labels
         <select id="label-sel" onchange="setLabelMode(this.value)"><option value="default" selected>Default</option><option value="hover">Hover only</option><option value="off">Off</option></select></label>
-    <label class="hist-label" title="Free: the saved places. Hierarchical: a tree from the best connected device, one row per hop (not saved). By site: each site in its own box, rows from the best connected device of the site; these places are saved and can be dragged. Only this browser remembers the choice">Layout
-        <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="free" selected>Free</option><option value="tree">Hierarchical</option><option value="tree-lr">Hierarchical (left to right)</option><option value="site">By site</option></select></label>
-    <label class="hist-label" id="bundle-label" style="display:none" title="By site only: the links between two sites are drawn as one line with a count. Click that line, or select a device, to see its links. A session that is down is always drawn. Only this browser remembers it">
-        <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle site links</label>
     </div>
     <div class="tb-group" role="group" aria-label="Actions">
     <span class="tb-label">Actions</span>
@@ -513,14 +513,26 @@ function toVisEdges(edges) {
 var LANE_GAP = 18, LANE_GUESS = 220;   // map units; the guess is the length before vis has placed the nodes
 function laneFit(item, pos) {
     var a = pos[item.from], b = pos[item.to];
-    return laneSmooth(item.lane + (item.bow || 0), a && b ? Math.hypot(b.x - a.x, b.y - a.y) : LANE_GUESS);
+    // a link along a row of a tree may leave its node sideways (ROW_MAX_R, as bowOffsets drew it in its test)
+    return laneSmooth(item.lane + (item.bow || 0), a && b ? Math.hypot(b.x - a.x, b.y - a.y) : LANE_GUESS,
+                      item.bow && rowPair(a, b, bowAlong()) ? ROW_MAX_R : undefined);
 }
 // In a tree layout, the coordinate two nodes of one row share: links along a row always bend (bowOffsets).
 function bowAlong() { return treeOn ? (layoutMode === 'tree-lr' ? 'x' : 'y') : undefined; }
+// Half the width of each node's name, so a bend can keep clear of it (undefined before the first draw: no names to keep off).
+function nameHalves() {
+    if (!nodeSet) { return undefined; }
+    var out = {};
+    nodeSet.forEach(function (n) {
+        var longest = String(n.label || '').split('\n').reduce(function (m, line) { return Math.max(m, line.length); }, 0);
+        out[n.id] = CHAR_W * ((n.font && n.font.size) || 14) * longest / 2 + 4;
+    });
+    return out;
+}
 function withLanes(items) {
     var lanes = laneOffsets(items, LANE_GAP + 4 * Math.max(0, lineScale() - 1));
     var pos = network ? network.getPositions() : {};
-    var bows = bowOffsets(items, pos, bowAlong());   // round a node in the way
+    var bows = bowOffsets(items, pos, bowAlong(), nameHalves());   // round a node in the way
     items.forEach(function (it) { it.lane = lanes[it.id]; it.bow = bows[it.id]; it.smooth = laneFit(it, pos); });
     return items;
 }
@@ -528,7 +540,7 @@ var lanesAsked = false;
 function fitLanes() {
     lanesAsked = false;
     if (!network || !edgeSet) { return; }
-    var pos = network.getPositions(), changed = [], all = edgeSet.get(), bows = bowOffsets(all, pos, bowAlong());
+    var pos = network.getPositions(), changed = [], all = edgeSet.get(), bows = bowOffsets(all, pos, bowAlong(), nameHalves());
     all.forEach(function (e) {
         e.bow = bows[e.id];
         var s = laneFit(e, pos), was = e.smooth;
@@ -673,6 +685,7 @@ function layoutLabels(ctx) {
 }
 
 // How far a node's icon reaches from its middle (vis draws an image 2 x size high).
+function isDeviceItem(it) { return String(it.id).indexOf('dev:') === 0; }
 function iconReach(n) { return n.shape === 'dot' ? (n.size || 8) : (n.size || 14); }
 
 // The names the page draws, as items for placeLabels: below the icon, else above, beside, or a little further out.
@@ -1253,6 +1266,12 @@ function saveMaster() {
 // no path go in rows of 8 below the tree. Returns {node id: {x, y}}, or null when the master is not among the nodes.
 var TREE_GAPX = 170, TREE_GAPY = 160, TREE_SUBGAP = 110;
 // The widest row before it wraps: more columns on a bigger map, so the whole tree keeps about the shape of the window.
+// Left to right: a wrapped column is shifted sideways by subGap per sub-column. That is a name's width apart at least, or the
+// names of two neighbours (and the AS title over a box) lie on each other: at least 210 px, more for a long name.
+function lrSubGap(data) {
+    var longest = data.nodes.reduce(function (m, n) { return Math.max(m, String(n.label || '').length); }, 0);
+    return Math.max(210, Math.ceil(longest * CHAR_W * 14) + 40);
+}
 function treeCols(count) { return Math.max(6, Math.ceil(Math.sqrt(2.5 * count))); }
 function treePositions(data, masterId, options) {
     var byId = {};
@@ -1300,12 +1319,12 @@ function treePositions(data, masterId, options) {
 // places: it is the shared map, dragging works as in Free. A browser that never picked a layout starts By site on a big
 // map with no saved places (BIG_MAP).
 var LAYOUT_KEY = 'confetti-topo-layout-mode';
-var layoutMode = 'free';
+var layoutMode = 'tree';
 var layoutPicked = false;   // this browser has a saved layout choice
 var siteRelayout = false;   // the next load lays every device out by site again (By site was just picked)
 var BIG_MAP = 20;           // more devices than this: start with fewer layers and By site (only without a saved choice)
 
-var LAYOUT_MODES = ['free', 'tree', 'tree-lr', 'site'];
+var LAYOUT_MODES = ['tree', 'tree-lr', 'site', 'free'];
 function isTreeMode() { return layoutMode === 'tree' || layoutMode === 'tree-lr'; }
 // This browser never switched AS areas on or off itself (the saved choice, AS_AREAS_KEY, is empty).
 function asNoChoice() {
@@ -1318,8 +1337,9 @@ function restoreLayoutMode() {
     // ?layout= (a shared link) beats the saved choice for this visit. It is not saved, and By site then uses the saved places.
     var linked = new URLSearchParams(window.location.search).get('layout');
     if (LAYOUT_MODES.indexOf(linked) >= 0) { v = linked; }
-    layoutPicked = v === 'free' || v === 'tree' || v === 'tree-lr' || v === 'site';
-    layoutMode = v === 'tree' || v === 'tree-lr' || v === 'site' ? v : 'free';
+    // Hierarchical is the default; a big map no longer starts By site on its own.
+    layoutPicked = true;
+    layoutMode = v === 'free' || v === 'tree-lr' || v === 'site' ? v : 'tree';
     document.getElementById('layout-sel').value = layoutMode;
     updateBundleBox();
 }
@@ -1858,7 +1878,7 @@ function load() {
         renderDeviceList();
         data = groupUnknown(hideFiltered(data));
         var root = treeRoot(data);
-        var tree = root ? treePositions(data, root, layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260 } : null) : null;
+        var tree = root ? treePositions(data, root, layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260, subGap: lrSubGap(data) } : null) : null;
         var treeChanged = false;
         if (tree) {
             var tkey = treeKey(data, root);
@@ -1883,8 +1903,9 @@ function load() {
             if (layersAuto) {
                 layersAuto = false;
                 layersBig = true;
-                var start = ['lldp', 'bgp', 'ipsec'];
-                // A network that routes with OSPF only would fall apart without it.
+                var start = ['bgp', 'ipsec'];
+                // A network that routes with LLDP or OSPF only would fall apart without it.
+                if (cutOffWithout(rawData.edges, start, 'lldp')) { start.push('lldp'); }
                 if (cutOffWithout(rawData.edges, start, 'ospf')) { start.push('ospf'); }
                 document.querySelectorAll('.filters button[data-layer]').forEach(function (b) {
                     setLayerButton(b, start.indexOf(b.getAttribute('data-layer')) !== -1);
@@ -1974,6 +1995,10 @@ function load() {
         if (network) {
             var items = toVisNodes(data.nodes);
             var newFree = items.filter(function (it) { return !nodeSet.get(it.id) && it.x === undefined; });
+            // New nodes start under the map, not round its middle where physics would pile them on the placed ones.
+            // (devices only: an unknown node starts where physics puts it, by its device)
+            var below = seedBelow(newFree.filter(isDeviceItem).map(function (it) { return it.id; }), Object.values(network.getPositions(nodeSet.getIds())));
+            newFree.forEach(function (it) { if (below[it.id]) { it.x = below[it.id].x; it.y = below[it.id].y; } });
             // A node already on screen keeps the place the viewer sees, not an older one from the server.
             // (a new tree shape moves every node; the same shape keeps what the viewer dragged)
             items.forEach(function (it) { if (nodeSet.get(it.id) && !treeChanged) { delete it.x; delete it.y; } });
@@ -1996,6 +2021,11 @@ function load() {
         // Saved places stand still while physics lays out the new ones. With no new node physics is off, and a
         // fixed node could not be dragged.
         if (anyFree) { items.forEach(function (it) { if (it.x !== undefined) { it.fixed = true; } }); }
+        if (anyFree) {   // some nodes are placed: the others start under them, not on them
+            var free = items.filter(function (it) { return it.x === undefined && isDeviceItem(it); });
+            var start = seedBelow(free.map(function (it) { return it.id; }), items.filter(function (it) { return it.x !== undefined; }));
+            free.forEach(function (it) { if (start[it.id]) { it.x = start[it.id].x; it.y = start[it.id].y; } });
+        }
         nodeSet = new vis.DataSet(items);
         edgeSet = new vis.DataSet(toVisEdges(data.edges));
         // Physics only places the nodes that have no saved place; then it is switched off, so the map stands still.
@@ -2099,7 +2129,12 @@ var siteLinks = null;   // the map with every layer, fetched for one full By sit
 function restoreLayers() {
     var saved = null;
     try { saved = JSON.parse(localStorage.getItem(LAYER_KEY)); } catch (e) { saved = null; }
-    if (!Array.isArray(saved)) { layersAuto = true; return; }
+    if (!Array.isArray(saved)) {   // nothing chosen yet: LLDP starts Not shown (not a filter the viewer set, so no FILTERED marker)
+        layersAuto = true;
+        layersBig = true;
+        setLayerButton(document.querySelector('.filters button[data-layer="lldp"]'), false);
+        return;
+    }
     var known = null;
     try { known = JSON.parse(localStorage.getItem(LAYER_KNOWN_KEY)); } catch (e) { known = null; }
     if (!Array.isArray(known)) { known = FIRST_LAYERS; }
@@ -2395,7 +2430,7 @@ function tidyAsAreas() {
 // id to leave out. From a node's place and a fixed size, not getBoundingBox: that one grows with the selection outline and the
 // box would jump when a node is clicked. Room for the icon, the name under it and the vendor mark beside it.
 var AS_PAD = 10;   // the drawn box is this much bigger than the nodes in it
-function asRect(p) { return { left: p.x - 55, right: p.x + 55, top: p.y - 32, bottom: p.y + 50 }; }
+function asRect(p) { return { left: p.x - 80, right: p.x + 80, top: p.y - 32, bottom: p.y + 50 }; }
 function asBoxes(pos, skip) {
     var boxes = {};
     Object.keys(nodeAs).forEach(function (id) {

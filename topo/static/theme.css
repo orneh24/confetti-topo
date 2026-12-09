@@ -55,33 +55,6 @@
     --blue:      #0969da;
     --cyan:      #0b7a75;
 }
-/* Terminal green — mostly one hue by design; red and amber stay distinct so failures still read */
-:root[data-theme="terminal"] {
-    --bg:        #050805;
-    --bg-card:   #0a120a;
-    --bg-hover:  #112011;
-    --bg-muted:  #112011;
-    --bg-code:   #020402;
-    --stripe:    #153015;
-    --border:    #1f4a1f;
-    --border-soft: #112011;
-    --badge-bg:  #0d2412;
-    --badge-border: #1f4a1f;
-    --text:      #33ff66;
-    --text-dim:  #22aa44;
-    --green:     #66ff99;
-    --green-bg:  #0d2b12;
-    --red:       #ff5f5f;
-    --red-bg:    #3a0f0f;
-    --yellow:    #ffcc33;
-    --purple:    #c792ea;
-    --orange:    #ff9e3d;
-    --pink:      #ff79c6;
-    --yellow-bg: #332a0a;
-    --gray:      #1f4a1f;
-    --blue:      #00e676;
-    --cyan:      #7dffb0;
-}
 /* Rainbow — pale lavender page, white boxes with bold dark borders, a navy header with a rainbow strip,
    a different colour on each table column header. The structure rules below skip Retro 95 and the CRT
    layouts, which bring their own colours. */

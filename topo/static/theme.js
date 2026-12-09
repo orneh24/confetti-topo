@@ -1,13 +1,12 @@
 // Colour theme picker, shared by every page. The palettes live in theme.css
-// as :root[data-theme="NAME"]; dark is the default and has no attribute.
+// as :root[data-theme="NAME"]; Light is the default (saved choice or not); dark has no attribute.
 // Loaded synchronously in <head> so a saved choice is applied before first
 // paint (no dark flash). Pages that draw with JS-held colours (the topology
 // graph) listen for the 'themechange' event and redraw; a layout change fires
 // it too, since Retro 95 and MS-DOS swap the whole palette.
 var THEMES = [
-    ['dark', 'Dark'],
     ['light', 'Light'],
-    ['terminal', 'Terminal green'],
+    ['dark', 'Dark'],
     ['rainbow', 'Rainbow'],
 ];
 
@@ -27,7 +26,8 @@ function themeKnown(name) {
 }
 
 function applyTheme(name) {
-    if (!themeKnown(name) || name === 'dark') document.documentElement.removeAttribute('data-theme');
+    if (!themeKnown(name)) name = 'light';
+    if (name === 'dark') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', name);
 }
 
@@ -65,7 +65,7 @@ function shuffleStep(fromTimer) {
 try {
     var savedTheme = localStorage.getItem('confetti-topo-theme');
     if (savedTheme === 'shuffle') { shuffling = true; shuffleStep(); }
-    else applyTheme(savedTheme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+    else applyTheme(savedTheme || 'light');
 } catch (e) {}
 
 function setTheme(name) {
@@ -112,7 +112,7 @@ var LAYOUTS = [
     ['classic', 'Classic'],
     ['modern', 'Modern'],
     ['retro95', 'Retro 95', true],
-    ['msdos', 'MS-DOS', true],
+    ['msdos', 'Terminal', true],   // the MS-DOS layout; its key stays 'msdos' (saved choices, CSS)
 ];
 
 function applyLayout(name) {
@@ -121,9 +121,9 @@ function applyLayout(name) {
     else document.documentElement.setAttribute('data-layout', name);
 }
 // MS-DOS has colour variants: the same layout, menu bar and keys, another palette (layout.css, data-variant on
-// :root). Blue is the default and has no attribute. The picker is only shown while MS-DOS is on.
+// :root). Blue is the default and has no attribute. The picker is only shown while the Terminal layout (key msdos) is on.
 var VARIANTS = [
-    ['blue', 'DOS Blue'],
+    ['blue', 'MS-DOS'],
     ['green', 'Neon Green'],
 ];
 var VARIANT_KEY = 'confetti-topo-dos-variant';

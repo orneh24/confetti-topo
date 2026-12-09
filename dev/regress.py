@@ -3971,8 +3971,8 @@ def _page_node(names, body, tmp_name, geo_names=()):
 def _():
     # Constraint 54.
     page, p = _page_node(("treeCols", "treePositions", "autoRoot", "sitePositions", "placeSubnets", "nodeSiteOf", "newSiteBlocks",
-                          "siteSlot", "asRect", "unionRect"), r"""
-var TREE_GAPX = 170, TREE_GAPY = 160, TREE_SUBGAP = 110, BIG_MAP = 20;
+                          "siteSlot", "asRect", "unionRect", "lrSubGap"), r"""
+var TREE_GAPX = 170, TREE_GAPY = 160, TREE_SUBGAP = 110, BIG_MAP = 20, CHAR_W = 0.6;
 var SITE_GAP = 260, SITE_MAXW = 2400, SITE_COLS = 4, SITE_ROOM = 40, SITE_ROW = 6, SITE_PAD = 34, network = null;
 const treeRows = geo.treeRows, homeGroups = geo.homeGroups, bowOffsets = geo.bowOffsets;
 const node = (id) => ({ id: id, label: id });
@@ -4008,6 +4008,24 @@ const asOf = { 'dev:1': 1, 'dev:2': 2, 'dev:3': 2 };
 const home = homeGroups(['dev:7', 'dev:8', 'dev:9'], [link('dev:7', 'dev:2'), link('dev:7', 'dev:3'), link('dev:7', 'dev:1'),
     link('dev:8', 'dev:7')], asOf, (id) => ({ 'dev:9': 'x', 'dev:1': 'x', 'dev:2': 'y', 'dev:3': 'y' })[id]);
 if (String(home['dev:7']) !== '2' || String(home['dev:8']) !== '2' || String(home['dev:9']) !== '1') { bad.push('home AS: ' + JSON.stringify(home)); }
+// left to right: a wrapped column is shifted by at least a name's width, so neighbours' names do not meet
+if (lrSubGap({ nodes: [node('a'), node('b')] }) !== 210) { bad.push('short names: a wrapped left to right column shifts by 210'); }
+if (lrSubGap({ nodes: [node('a'), node('x'.repeat(30))] }) < 30 * 0.6 * 14) { bad.push('a long name needs a wider shift'); }
+// nodes that have no place start under the placed ones, in rows, none on another; nothing placed = nothing seeded
+const seeds = geo.seedBelow(['n2', 'n1', 'n3'], [{ x: 0, y: 0 }, { x: 300, y: 500 }]);
+if (Object.values(seeds).some((q) => q.y <= 500) || seeds.n1.x !== 0) { bad.push('new nodes start under the placed map, at its left edge: ' + JSON.stringify(seeds)); }
+if (new Set(Object.values(seeds).map((q) => q.x + ',' + q.y)).size !== 3) { bad.push('two new nodes got one start place'); }
+if (Object.keys(geo.seedBelow(['n1'], [])).length) { bad.push('nothing is placed: nothing is seeded'); }
+// a link along a tree column keeps off the names (its own ends' too) when it knows their widths
+const nameLine = { a: { x: 0, y: 0 }, b: { x: 0, y: 130 } }, halves = { a: 45, b: 45 };
+const bent = bowOffsets([{ id: 'ab', from: 'a', to: 'b' }], nameLine, 'x', halves).ab;
+const smoothAb = geo.laneSmooth(bent, 130, geo.ROW_MAX_R);   // drawn with the row cap, as the page does
+let onName = false;
+for (let t = 1; t < 60; t++) {
+    const q = geo.curvePoint(nameLine.a, nameLine.b, smoothAb, t / 60);
+    ['a', 'b'].forEach((id) => { if (Math.abs(q.x - nameLine[id].x) < halves[id] && q.y > nameLine[id].y + 22 && q.y < nameLine[id].y + 50) { onName = true; } });
+}
+if (onName || Math.abs(bent) < 70) { bad.push('a link along a column must keep off the names of its ends: bend ' + bent); }
 // a link through a node bends, both directions of a pair together; a clear link stays straight; nothing is moved
 const pos = { a: { x: 0, y: 0 }, m: { x: 200, y: 0 }, b: { x: 400, y: 0 }, c: { x: 0, y: 300 } };
 const kept = JSON.stringify(pos);
@@ -4044,10 +4062,13 @@ if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.st
     need("homeGroups(" in page, "topology.html: Tidy AS areas must put a node with no AS under its AS", p)
     need("if (groups[asn].some(function (id) { return id.indexOf('dev:') === 0; })) { return; }" in page,
          "topology.html: an AS seen only on unknown nodes gets no block of its own", p)
-    need("var bows = bowOffsets(items, pos, bowAlong());" in page and "bows = bowOffsets(all, pos, bowAlong());" in page,
+    need("var bows = bowOffsets(items, pos, bowAlong(), nameHalves());" in page and "bows = bowOffsets(all, pos, bowAlong(), nameHalves());" in page,
          "topology.html: the links must bend at first draw and again when nodes move", p)
+    need("subGap: lrSubGap(data)" in page, "topology.html: a left to right tree shifts wrapped columns by the width of a name", p)
+    need("seedBelow(free.map(" in page and "seedBelow(newFree.filter(isDeviceItem)" in page,
+         "topology.html: devices with no place start under the placed map, on first draw and when added later", p)
     need("stagger: data.nodes.length > BIG_MAP }, options" in page, "topology.html: only a big map staggers its rows", p)
-    need("bowOffsets(items, pos, bowAlong())" in page and "bowOffsets(all, pos, bowAlong())" in page,
+    need("bowOffsets(items, pos, bowAlong()" in page and "bowOffsets(all, pos, bowAlong()" in page,
          "topology.html: both bend passes must know the tree row (bowAlong), so a link along a row bends off it", p)
     need("if (treeCrowded && !group && e.up !== false && !e.flapping) { hoverOnly = true; }" in page,
          "topology.html: a crowded tree shows only problem labels until pointed at", p)
@@ -4158,7 +4179,7 @@ if (combinedEdge('k', [l('dev:1', 'dev:2', 'default'), l('dev:2', 'dev:1', 'defa
     return p
 
 
-@check("R75", "site and AS titles keep apart, DOS Blue tells the kinds of link apart, and Neon Green keeps one hue")
+@check("R75", "site and AS titles keep apart, the MS-DOS (blue) variant tells the kinds of link apart, and Neon Green keeps one hue")
 def _():
     # Constraint 57.
     page, p = _page_node(("siteTitle", "downDashes"), r"""

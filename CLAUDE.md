@@ -182,7 +182,7 @@ unique owner of that address (constraint 12), else a `ghost:peer:<ip>` shared wi
 with an address in the same subnet (orange): two devices get one line, three or more meet at a `subnet:<cidr>` node (`device_type`
 `subnet`, not a ghost, `device_id` null); a subnet holding a device's `mgmt_ip`, a /32 and a subnet with one device draw nothing;
 a port reported not up draws the line red and dashed. Constraint 23.
-The **Layout** dropdown (Free / Hierarchical / Hierarchical (left to right) / By site, `confetti-topo-layout-mode` `free|tree|tree-lr|site`, per browser) lays the map out as the focus tree does
+The **Layout** dropdown (first in the Look group; Hierarchical is the default, Free is last; Hierarchical / Hierarchical (left to right) / By site / Free, `confetti-topo-layout-mode` `free|tree|tree-lr|site`, per browser) lays the map out as the focus tree does
 (`treePositions`), from the Focus device if one is set, else from the shown device with the most links (`autoRoot`); places are
 never saved (`treeOn`). Left to right (`tree-lr`) is the same tree turned on its side (`treePositions` option `leftRight`: one column per hop, the root on the left; Focus follows the picked direction). **By site** (`site`) is different: `sitePositions` puts each site (nodes carry `site`: `devices.site`, or when that is empty
 `AS <n>` from the device's BGP AS, so different AS are different sites; worked out in `topology.build`, never stored, and a
@@ -200,7 +200,7 @@ healthy links of a pair as one line (`combineLinks` in `static/mapgeo.js`, const
 labels of those links are then on the line's card only; the default-route arrow stays when the default routes agree).
 The node card lists links in one block per neighbor (name once, then a row per link), neighbors ordered by their worst link. Escape closes an open
 card, but not while typing in a field, not over unsaved text and not while a right-click menu is open.
-Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and below 60 % zoom the vendor mark is dropped (`zoomDetail`).
+A browser with no saved choice starts with the LLDP layer Not shown, no FILTERED marker (`restoreLayers`), and the Light theme (`theme.js`). Zoomed out, vis leaves out small labels (`scaling.label.drawThreshold`) and below 60 % zoom the vendor mark is dropped (`zoomDetail`).
 The **Labels** dropdown (Default / Hover only / Off, `confetti-topo-label-mode`, per browser) sets when link labels show (`edgeLabel`).
 Readability: `fitMap` takes the zoom from the shown nodes' own boxes and the width the panels leave free (at most 1, 1.5 from the Fit menu). Zoomed out, a known device's name is drawn larger so it stays about 11 px on screen (`labelSize`, steps of 2, at most 36, with a halo), but only as far as two names side by side have room (`roomySizes`, Compare too), so names in a packed row stay small until zoomed in; unknown and subnet names still drop out. Site and AS box titles (`titleSize`) and bundle counts (`bundleFont`) grow the same way. A link to an unknown node is thinner and faded (`edgeOpacity`, `UNKNOWN_FADE`; not in Compare); pointing at or selecting a node shows its links in full. A selected or pointed-at link keeps its colour, and its label is readable at any zoom, wrapped when long, and stays inside the map. With a device selected, only its down and flapping
 links keep a label on screen; the others show theirs when pointed at (constraint 55). The Compare row is hidden until the **Compare...** button in Actions or a `?compare=` link opens it (`showCompareRow`; not saved).
@@ -558,8 +558,8 @@ topo/
   templates/           — base.html (head, header/nav, theme + layout pickers, footer, Retro taskbar)
                          + dashboard (widgets: system, services, activity, devices, events, sessions down, open conflicts, unknown LLDP neighbors, map changes; the Devices widget has click-to-sort headings and a Columns chooser, kept in `confetti-topo-dashboard-devices`; every widget has a Collapse / Expand button (fold.js), and dashgrid.js re-runs Auto sort when one is folded or opened), devices, device, changes (Recent changes: filter bar, summary tiles, sortable events table with type/change/before/after from `events.describe()`, banded per device, details pane, right-click menu), topology, syslog, conflicts, settings, ipam, alerts, templates_editor (CodeMirror in static/vendor/codemirror), find, backups, each `{% extends "base.html" %}`
   static/theme.css     — the ONE place colours live (Dark, Light,
-                         Terminal green, Rainbow). Pages must not define their own :root colours
-  static/layout.css    — Classic, Modern, Retro 95, MS-DOS (MS-DOS has two colour variants, DOS Blue and Neon Green: `data-variant="green"` on `:root`, a header dropdown shown only in MS-DOS, saved in `confetti-topo-dos-variant`; it also has a keyboard layer:
+                         Rainbow; the Terminal green theme was removed). Pages must not define their own :root colours
+  static/layout.css    — Classic, Modern, Retro 95, Terminal (the MS-DOS layout, key `msdos`, shown as "Terminal"; it has two colour variants, MS-DOS (blue) and Neon Green: `data-variant="green"` on `:root`, a header dropdown shown only in MS-DOS, saved in `confetti-topo-dos-variant`; it also has a keyboard layer:
                          base.html's .dos-menubar / .dos-fkeys / .dos-help, a row cursor, and one keydown IIFE at
                          the end of theme.js that does nothing in any other layout; same block as in confetti-traffic). Loaded AFTER theme.css
   static/confetti-links.js — the header shortcut buttons to the other Confetti projects (URLs from the Settings page, `GET /api/settings/links`); opens in a new tab; the SAME file as in confetti-traffic, copy it by hand and keep the two identical
@@ -872,7 +872,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     the upper node. A tree layout starts with AS areas off on a big map (no saved choice, not saved) and, with more than
     `TREE_LABELS_MAX` BGP / OSPF / IPsec links, shows only problem labels until pointed at (`treeCrowded`). `?layout=`
     (`free|tree|tree-lr|site`) picks the layout for one visit without saving it, and a pick updates the address bar.
-    Saved places change only on Tidy AS areas, Re-arrange or picking By site again. Checked by R72 (R73 for the labels).
+    A row pair also keeps off the names (`bowOffsets` 4th argument, up to `ROW_MAX_R`), a wrapped left to right column shifts by a name's width (`lrSubGap`), and in Free, devices with no saved place start in rows under the placed map (`seedBelow`). Saved places change only on Tidy AS areas, Re-arrange or picking By site again. Checked by R72 (R73 for the labels).
 
 55. **A card never hides what was picked, and shows the current state without throwing typing away.** The device card lists down
     links first, then flapping, and marks them. After a refresh an open card is drawn again, found by its two ends, protocol and
@@ -886,8 +886,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     a combined line) that says its count, and what is in it while pointed at. A combined line keeps a default route's arrow
     only when its default routes agree. Checked by R74.
 
-57. **Titles do not cover each other, and DOS Blue tells the kinds of link apart.** A site box grows until its title is clear of
-    every AS title (`siteTitle`; the title drawn and the box labels keep off are the same). DOS Blue has its own colour for
+57. **Titles do not cover each other, and the MS-DOS (blue) variant tells the kinds of link apart.** A site box grows until its title is clear of
+    every AS title (`siteTitle`; the title drawn and the box labels keep off are the same). The MS-DOS (blue) variant has its own colour for
     LLDP, OSPF, default route, eBGP, IPsec and down, and a longer dash for a down link; Neon Green keeps one hue. Checked by
     R75.
 58. **"Occurred (est.)" comes only from a timer the poll already read, and never replaces the poll time.** `events.est_from_age` turns a
@@ -931,7 +931,7 @@ Combine links (R71, constraint 53);
 big-map layouts and bent links (R72, constraint 54);
 open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
-site and AS titles and the DOS Blue link colours (R75, constraint 57);
+site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
 R78 is constraint 60 (another site's writes); the next constraint (61) takes `R79`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check

@@ -234,11 +234,12 @@ function homeGroups(ids, edges, asOf, siteOf) {
 
 // vis puts the control point of a curvedCW / curvedCCW link at (r + 1) / 2 of its length, turned r * 90 degrees from the
 // straight line; the curve's middle is half as far from the line as that point. This solves r for a middle `offset` px
-// from the line, whatever the length. A short link cannot bow that far: r stops at LANE_MAX_R.
-var LANE_MAX_R = 0.6;
-function laneSmooth(offset, length) {
+// from the line, whatever the length. A short link cannot bow that far: r stops at LANE_MAX_R, or at maxR when given (the
+// links along a row of a tree may leave their node sideways: ROW_MAX_R, so they clear its name).
+var LANE_MAX_R = 0.6, ROW_MAX_R = 1;
+function laneSmooth(offset, length, maxR) {
     if (!offset) { return false; }
-    var want = Math.abs(offset) / Math.max(length, 1), low = 0, high = LANE_MAX_R;
+    var want = Math.abs(offset) / Math.max(length, 1), low = 0, high = maxR || LANE_MAX_R;
     for (var i = 0; i < 30; i++) {
         var r = (low + high) / 2;
         if ((r + 1) * Math.sin(r * Math.PI / 2) / 4 < want) { low = r; } else { high = r; }
@@ -252,14 +253,23 @@ function laneSmooth(offset, length) {
 // one that runs through the fewest nodes (straight when that is no worse).
 // along ('x' or 'y', tree layouts): a pair that shares that coordinate is in one row (or column) of the tree. Its straight line
 // would run through the name under the upper node, so it always bends, 70 px or more, off the row.
+// names ({node id: half the width of its name, px}; with along): a row pair also keeps its line off the names (below each
+// node: NAME_TOP..NAME_BOTTOM px under its centre), the names of its own two ends included. A row pair may leave its node
+// sideways (ROW_MAX_R), which is what takes the line clear of the name under it.
 var BOW_STEPS = [0, 40, -40, 70, -70, 100, -100], BOW_ROW_STEPS = [70, -70, 100, -100], BOW_CLEAR = 24;
-function bowOffsets(links, pos, along) {
+var NAME_TOP = 22, NAME_BOTTOM = 50, NAME_MARGIN = 4;
+function rowPair(a, b, along) { return !!(a && b && along && Math.abs(a[along] - b[along]) < 1); }
+function bowOffsets(links, pos, along, names) {
     var done = {}, out = {}, ids = Object.keys(pos);
     links.forEach(function (e) {
         var one = e.from < e.to ? e.from : e.to, other = one === e.from ? e.to : e.from, key = one + '|' + other;
         if (done[key] === undefined) {
-            var a = pos[one], b = pos[other], best = 0, fewest = Infinity, steps = BOW_STEPS;
-            if (a && b && along && Math.abs(a[along] - b[along]) < 1) { steps = BOW_ROW_STEPS; }
+            var a = pos[one], b = pos[other], best = 0, fewest = Infinity, steps = BOW_STEPS, byName = false, cap;
+            if (rowPair(a, b, along)) {
+                byName = !!names;
+                steps = BOW_ROW_STEPS;
+                cap = ROW_MAX_R;   // drawn with the same cap (the page's laneFit), so what is tested is what is seen
+            }
             if (a && b) {
                 var length = Math.hypot(b.x - a.x, b.y - a.y), reach = BOW_STEPS[BOW_STEPS.length - 2] + BOW_CLEAR;
                 var close = ids.filter(function (id) {
@@ -267,13 +277,21 @@ function bowOffsets(links, pos, along) {
                     return id !== one && id !== other && p.x > Math.min(a.x, b.x) - reach && p.x < Math.max(a.x, b.x) + reach &&
                         p.y > Math.min(a.y, b.y) - reach && p.y < Math.max(a.y, b.y) + reach;
                 });
-                var samples = Math.max(12, Math.min(60, Math.round(length / 20)));
+                var samples = byName ? 60 : Math.max(12, Math.min(60, Math.round(length / 20)));
+                // a few px of margin: the samples are px apart, a corner of the name must not slip between two of them
+                var onName = function (q, id) {
+                    var c = pos[id], half = (names[id] || 0) + NAME_MARGIN;
+                    return q.x > c.x - half && q.x < c.x + half && q.y > c.y + NAME_TOP - NAME_MARGIN && q.y < c.y + NAME_BOTTOM + NAME_MARGIN;
+                };
                 for (var i = 0; i < steps.length && fewest > 0; i++) {
-                    var smooth = laneSmooth(steps[i], length), line = [];
+                    var smooth = laneSmooth(steps[i], length, cap), line = [];
                     for (var k = 1; k < samples; k++) { line.push(curvePoint(a, b, smooth, k / samples)); }
                     var hits = close.filter(function (id) {
-                        return line.some(function (q) { return Math.hypot(q.x - pos[id].x, q.y - pos[id].y) < BOW_CLEAR; });
+                        return line.some(function (q) {
+                            return Math.hypot(q.x - pos[id].x, q.y - pos[id].y) < BOW_CLEAR || (byName && onName(q, id));
+                        });
                     }).length;
+                    if (byName) { hits += [one, other].filter(function (id) { return line.some(function (q) { return onName(q, id); }); }).length; }
                     if (hits < fewest) { fewest = hits; best = steps[i]; }
                 }
             }
@@ -339,8 +357,24 @@ function placeLabels(items, obstacles) {
     return out;
 }
 
+// First places for nodes that have none (Free: physics starts from them). Left to vis they start round the middle of the
+// map, on top of the nodes that are placed; here they start in rows under the placed map, at its left edge, and physics
+// settles them from there. ids: the nodes to seed; placed: [{x, y}] of the nodes that have a place. Returns {id: {x, y}};
+// nothing when nothing is placed (a map with no place at all is laid out as before).
+var SEED_GAP = 220;
+function seedBelow(ids, placed, opt) {
+    var o = Object.assign({ per: 8, gapX: 170, gapY: 160 }, opt || {}), out = {};
+    if (!placed.length) { return out; }
+    var left = Math.min.apply(null, placed.map(function (p) { return p.x; }));
+    var top = Math.max.apply(null, placed.map(function (p) { return p.y; })) + SEED_GAP;
+    ids.slice().sort().forEach(function (id, k) {
+        out[id] = { x: left + (k % o.per) * o.gapX, y: top + Math.floor(k / o.per) * o.gapY };
+    });
+    return out;
+}
+
 if (typeof module !== 'undefined') {
-    module.exports = { unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
+    module.exports = { seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
                        curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
                        treeRows: treeRows, homeGroups: homeGroups,

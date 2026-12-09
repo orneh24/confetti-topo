@@ -75,7 +75,7 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
 - **Metrics.** `GET /metrics` serves Prometheus text.
 - **Confetti Traffic.** One Settings panel holds the Traffic URL (a small button for it appears at the right of the top menu and opens in a new tab), an Import nodes block (Import now, optional re-import every 5-1440 minutes) and the syslog pull from it.
 - **Dashboard.** Summary tiles that link to the details, a warning when the data may be old, repeated events shown as one row with a count, what changed on the map with a compare link, a clickable activity chart, and a question before adding an LLDP neighbor that has a known device's name. Widgets: System, Services, Activity, Devices, Events, Sessions down, Open conflicts, Unknown LLDP neighbors (with an add button) and Map changes (each row opens that snapshot on the map). Drag a widget by its title to move it (a copy follows the pointer and a grid outline shows where it will land; drop it on the middle of another widget to put them side by side, sharing the row, or into the empty space at the end of a row), drag its corner to resize it (Escape cancels either; at the right edge, push the corner against the window edge to widen); the arrangement is kept in the browser, "Reset layout" undoes it and "Auto sort layout" tidies the widgets into full rows, keeping their order where it can, and does so again when the window width or a folded widget changes, until you move or resize one yourself. "Lock layout" keeps them where they are (no moving, resizing or automatic sorting) until it is unlocked. The Devices widget shows IP, vendor, model, OS version, ping and poll state; click a heading to sort and use Columns to add or remove columns (also role, site, platform, serial).
-- **Look.** Seven colour themes (or Shuffle) and four layouts (MS-DOS in two colour variants), picked in the header.
+- **Look.** Three colour themes (or Shuffle) and four layouts (Terminal, the MS-DOS look, in two colour variants: MS-DOS and Neon Green), picked in the header.
 
 ![The whole dashboard: system, services, activity, devices, events, sessions down, open conflicts, unknown LLDP neighbors and map changes](docs/img/dashboard.png)
 
@@ -83,11 +83,11 @@ Classic layout, labelled Tools). The look follows the hub UI of the sibling proj
 
 ![Compare: an older map against the live one, with added, gone and changed devices and links highlighted](docs/img/compare.png)
 
-![The dashboard in four themes: Light, Terminal green, Dark and Rainbow](docs/img/themes.png)
+![The dashboard in three themes: Light, Dark and Rainbow](docs/img/themes.png)
 
-![The dashboard in four layouts: Classic, Modern, Retro 95 and MS-DOS (blue, and the Neon Green variant)](docs/img/layouts.png)
+![The dashboard in four layouts: Classic, Modern, Retro 95 and Terminal (MS-DOS blue, and the Neon Green variant)](docs/img/layouts.png)
 
-The MS-DOS layout can be driven from the keyboard: F10 or Alt for the menu bar, Up/Down and Enter on table
+The Terminal layout can be driven from the keyboard: F10 or Alt for the menu bar, Up/Down and Enter on table
 rows, F6 between panels, F1 for the list.
 
 Built for Cisco IOS / IOS-XE. The parsers were checked against CSR1000v
