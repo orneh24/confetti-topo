@@ -56,17 +56,14 @@
     </div>
 </div>
 
-<!-- Classic layout only: IPAM, Templates and Backups on a second row. Hidden in the other layouts, which list them in the header or menu. -->
-<div class="nav-row-tools" aria-label="Tools pages">
+<!-- Classic layout only: IPAM, Templates, Backups and the Overview pages (every VPN tunnel, BGP peer, OSPF neighbor in one table) on a second row. Hidden in the other layouts, which list them in the header or menu. -->
+<div class="nav-row-tools" aria-label="Tools and Overview pages">
     <span class="nav-row-label">Tools</span>
     {% for path, label in tools_pages %}
     {% if path == here %}<span class="btn-nav-current">{{ label }}</span>
     {% else %}<a href="{{ path }}" class="btn-nav">{{ label }}</a>{% endif %}
     {% endfor %}
-</div>
-<!-- Classic layout only: the Overview pages (every VPN tunnel, BGP peer, OSPF neighbor in one table) on a third row. -->
-<div class="nav-row-tools nav-row-overview" aria-label="Overview pages">
-    <span class="nav-row-label">Overview</span>
+    <span class="nav-row-label nav-row-gap">Overview</span>
     {% for path, label in overview_pages %}
     {% if path == here %}<span class="btn-nav-current">{{ label }}</span>
     {% else %}<a href="{{ path }}" class="btn-nav">{{ label }}</a>{% endif %}

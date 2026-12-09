@@ -358,7 +358,7 @@ Backups, VPN tunnels, BGP peers, OSPF neighbors (the Overview pages, below), Set
 
 `/overview/vpn`, `/overview/bgp`, `/overview/ospf` (`tools_routes.overview_page`, `templates/overview.html`, `static/overview.js`): every IPsec tunnel, BGP peer or
 OSPF neighbor of every device in one table, read from `GET /api/vpn`, `GET /api/adjacencies` and `GET /api/devices` (which now also gives `display_name`). On Classic they
-are a third row labelled Overview under Tools (`.nav-row-overview`); the other layouts list them before Settings (Terminal hotkeys v, b, o). Live filters, all
+are a second group, labelled Overview, on the Tools row (`.nav-row-gap`); the other layouts list them before Settings (Terminal hotkeys v, b, o). Live filters, all
 combined: one search box (every word must match, any order: the device's hostname and map name, its peer's names, and any value in the row), a filter box or list
 under each heading, and chips with counts (VPN Up / Down; BGP Established / Not established / Flapping / iBGP / eBGP; OSPF Full / Not full). The filters are
 kept in the address (`q`, `chip`, `f_<column>`) with Copy link; the page refreshes every 15 s and keeps them. Sort and column widths are as on every table.
