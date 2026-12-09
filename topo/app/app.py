@@ -391,7 +391,7 @@ def api_list_devices():
     conn = db.get_db()
     rows = conn.execute(
         """SELECT id, key, hostname, mgmt_ip, vendor, platform, model, serial,
-                  os_version, role, site, enabled, poll_interval_s, next_poll_at,
+                  os_version, role, site, display_name, enabled, poll_interval_s, next_poll_at,
                   poll_state, fail_count, last_poll_error, hub_info, first_seen, last_seen, last_poll_ok,
                   reachable, last_ping_at, template_name, drift_status
            FROM devices ORDER BY role, hostname"""

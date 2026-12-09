@@ -348,11 +348,21 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   against a real vCenter; it has no page, only the API.
 
 Menu order (one list in `base.html`, `all_pages`): Dashboard, Topology, Devices, Conflicts (see below), Recent changes, Syslog, IPAM, Templates,
-Backups, Settings (last). On the **Classic** layout IPAM, Templates and Backups are a second row labelled Tools (`.nav-row-tools`, shown only while no
+Backups, VPN tunnels, BGP peers, OSPF neighbors (the Overview pages, below), Settings (last). On the **Classic** layout IPAM, Templates and Backups are a second row labelled Tools (`.nav-row-tools`, shown only while no
 `data-layout` is set); the other layouts list them with the rest. The MS-DOS Go menu hotkeys are 1-9 for the first nine, 0 for the last
 (Settings) and the label's first letter for the rest. Conflicts moves with the open count (`app._open_conflicts`, a context processor): with open conflicts it is
 "Conflicts (N)", highlighted yellow (`.nav-attn`, every layout) in its place after Devices; with none it is the last entry, after Settings
 (then it has hotkey 0). R6 checks both.
+
+### Overview pages (added 2026-12-09)
+
+`/overview/vpn`, `/overview/bgp`, `/overview/ospf` (`tools_routes.overview_page`, `templates/overview.html`, `static/overview.js`): every IPsec tunnel, BGP peer or
+OSPF neighbor of every device in one table, read from `GET /api/vpn`, `GET /api/adjacencies` and `GET /api/devices` (which now also gives `display_name`). On Classic they
+are a third row labelled Overview under Tools (`.nav-row-overview`); the other layouts list them before Settings (Terminal hotkeys v, b, o). Live filters, all
+combined: one search box (every word must match, any order: the device's hostname and map name, its peer's names, and any value in the row), a filter box or list
+under each heading, and chips with counts (VPN Up / Down; BGP Established / Not established / Flapping / iBGP / eBGP; OSPF Full / Not full). The filters are
+kept in the address (`q`, `chip`, `f_<column>`) with Copy link; the page refreshes every 15 s and keeps them. Sort and column widths are as on every table.
+Suggested next types, same page and one entry in `KINDS`: LLDP neighbors, Interfaces, Routes, switch tables (VLANs, trunks, STP, MAC), syslog and events.
 
 ### Topology history
 
@@ -872,7 +882,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     the upper node. A tree layout starts with AS areas off on a big map (no saved choice, not saved) and, with more than
     `TREE_LABELS_MAX` BGP / OSPF / IPsec links, shows only problem labels until pointed at (`treeCrowded`). `?layout=`
     (`free|tree|tree-lr|site`) picks the layout for one visit without saving it, and a pick updates the address bar.
-    A row pair also keeps off the names (`bowOffsets` 4th argument, up to `ROW_MAX_R`), a wrapped left to right column shifts by a name's width (`lrSubGap`), and in Free, devices with no saved place start in rows under the placed map (`seedBelow`). Saved places change only on Tidy AS areas, Re-arrange or picking By site again. Checked by R72 (R73 for the labels).
+    A row pair also keeps off the names (`bowOffsets` 4th argument, up to `ROW_MAX_R`), a wrapped left to right column shifts by a name's width (`lrSubGap`), and in Free, devices with no saved place start in rows under the placed map (`seedBelow`) and, once settled, are spread clear of every other node (`spreadFree`). Saved places change only on Tidy AS areas, Re-arrange or picking By site again. Checked by R72 (R73 for the labels).
 
 55. **A card never hides what was picked, and shows the current state without throwing typing away.** The device card lists down
     links first, then flapping, and marks them. After a refresh an open card is drawn again, found by its two ends, protocol and
@@ -906,6 +916,10 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     could otherwise write with no preflight. A request with no `Origin` (curl, a script, a device's GET) is untouched. A reverse proxy
     in front must keep the `Host` header. Checked by R78.
 
+61. **Overview pages only read stored tables and keep their filters in the browser.** They call the existing GET APIs, add no write route and no
+    stored setting; a peer name comes from the existing query-time match (constraints 12, 37); the search, chips and column filters are all ANDed
+    (`overview.js`, `matches`). Checked by R79.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -933,7 +947,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); the next constraint (61) takes `R79`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); the next constraint (62) takes `R80`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

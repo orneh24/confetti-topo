@@ -348,7 +348,7 @@ def _():
 
 
 # Every page in the menu (and none of the open ones): R6 renders them in-process, R20 asks the real server.
-PAGES = ("/", "/devices", "/conflicts", "/topology", "/settings", "/ipam", "/templates", "/find", "/backups", "/changes",
+PAGES = ("/overview/vpn", "/overview/bgp", "/overview/ospf", "/", "/devices", "/conflicts", "/topology", "/settings", "/ipam", "/templates", "/find", "/backups", "/changes",
          "/syslog")
 
 
@@ -4016,6 +4016,13 @@ const seeds = geo.seedBelow(['n2', 'n1', 'n3'], [{ x: 0, y: 0 }, { x: 300, y: 50
 if (Object.values(seeds).some((q) => q.y <= 500) || seeds.n1.x !== 0) { bad.push('new nodes start under the placed map, at its left edge: ' + JSON.stringify(seeds)); }
 if (new Set(Object.values(seeds).map((q) => q.x + ',' + q.y)).size !== 3) { bad.push('two new nodes got one start place'); }
 if (Object.keys(geo.seedBelow(['n1'], [])).length) { bad.push('nothing is placed: nothing is seeded'); }
+// settled new devices that sit on each other or on a placed node are spread clear; placed nodes and a free one never move
+const crowd = { p: { x: 0, y: 0 }, n1: { x: 10, y: 5 }, n2: { x: 12, y: 8 }, far: { x: 2000, y: 2000 } };
+const spread = geo.spreadFree(['n1', 'n2', 'far'], crowd);
+const clashing = (a, b) => Math.abs(a.x - b.x) < 160 && Math.abs(a.y - b.y) < 85;
+if (spread.p || spread.far) { bad.push('spreadFree moved a node that was placed or already clear'); }
+if (['p', 'n1', 'n2'].some((a, i, l) => l.slice(i + 1).some((b) => clashing(crowd[a], crowd[b])))) { bad.push('spreadFree left two nodes on each other: ' + JSON.stringify(crowd)); }
+if (crowd.p.x !== 0 || crowd.p.y !== 0) { bad.push('spreadFree moved a node not in ids'); }
 // a link along a tree column keeps off the names (its own ends' too) when it knows their widths
 const nameLine = { a: { x: 0, y: 0 }, b: { x: 0, y: 130 } }, halves = { a: 45, b: 45 };
 const bent = bowOffsets([{ id: 'ab', from: 'a', to: 'b' }], nameLine, 'x', halves).ab;
@@ -4064,6 +4071,8 @@ if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.st
          "topology.html: an AS seen only on unknown nodes gets no block of its own", p)
     need("var bows = bowOffsets(items, pos, bowAlong(), nameHalves());" in page and "bows = bowOffsets(all, pos, bowAlong(), nameHalves());" in page,
          "topology.html: the links must bend at first draw and again when nodes move", p)
+    need("spreadSeeded();" in page and "seeded = free.map(" in page and "seeded = newFree.filter(isDeviceItem)" in page,
+         "topology.html: new Free devices must be spread clear of other nodes after they settle", p)
     need("subGap: lrSubGap(data)" in page, "topology.html: a left to right tree shifts wrapped columns by the width of a name", p)
     need("seedBelow(free.map(" in page and "seedBelow(newFree.filter(isDeviceItem)" in page,
          "topology.html: devices with no place start under the placed map, on first draw and when added later", p)
@@ -4478,6 +4487,64 @@ def _():
         need(r.status_code == 403, "with a token set, another site's POST answered %d" % r.status_code, p)
     finally:
         cfg.AUTH_TOKEN = old
+    return p
+
+
+@check("R79", "Overview pages: three types in the menu (Settings still last), a bad type is a 404, the page only reads, the search matches both names of a device and its peer, column filters and chips combine")
+def _():
+    # Constraint 61.
+    p = []
+    m, conn = fresh_db()
+    conn.close()
+    c = m["appmod"].app.test_client()
+    for kind in ("vpn", "bgp", "ospf"):
+        need(c.get("/overview/" + kind).status_code == 200, "GET /overview/%s did not answer 200" % kind, p)
+    need(c.get("/overview/nope").status_code == 404, "an unknown overview type was not a 404", p)
+    html = c.get("/overview/bgp").get_data(as_text=True)
+    need(html.find('href="/overview/vpn" class="btn-nav tools-nav"') > 0
+         and html.find('href="/overview/ospf" class="btn-nav tools-nav"') < html.find('href="/settings" class="btn-nav"'),
+         "the Overview entries are not in the menu before Settings", p)
+    need('class="btn-nav-current">BGP peers' in html, "the open Overview page is not marked as the current one", p)
+    page = read("topo/templates/overview.html") + read("topo/static/overview.js")
+    need(not re.search(r"method\s*:\s*['\"](POST|PUT|DELETE|PATCH)", page, re.I) and "localStorage" not in page,
+         "an Overview page writes to the server or stores something (constraint 61)", p)
+    node = shutil.which("node")
+    if not node:
+        raise Skip("no node: static/overview.js was not run (the other parts passed)")
+    script = r"""
+const o = require(%s);
+const devices = [{ id: 1, hostname: 'core-a', display_name: 'Core East' }, { id: 2, hostname: 'edge-b', display_name: '' }];
+const vpn = [{ device_id: 1, name: 'T1', peer_ip: '10.0.0.2', peer_device_id: 2, status: 'up', ike_state: 'up', packets_in: 5, packets_out: 6 },
+             { device_id: 2, name: 'T1', peer_ip: '10.0.0.1', peer_device_id: 1, status: 'down', ike_state: 'down', packets_in: null, packets_out: null }];
+const adj = [{ device_id: 1, proto: 'bgp', peer_ip: '10.0.0.2', peer_device_id: 2, remote_as: 65001, local_as: 65001, state: 'Established', flapping: false },
+             { device_id: 1, proto: 'bgp', peer_ip: '192.0.2.9', remote_as: 65009, local_as: 65001, state: 'Idle', flapping: true },
+             { device_id: 1, proto: 'ospf', peer_ip: '10.0.0.2', area: '0', state: 'FULL/DR' }];
+const bad = [];
+const rows = o.buildRows('vpn', devices, vpn);
+const hit = (kind, rs, st) => rs.filter((r) => o.matches(kind, r, Object.assign({ q: '', chip: '', cols: {} }, st))).length;
+if (rows.length !== 2) bad.push('vpn rows: ' + rows.length);
+if (hit('vpn', rows, { q: 'core east' }) !== 2) bad.push('the map name must match the device and the row that has it as its peer');
+if (hit('vpn', rows, { q: 'EDGE-B' }) !== 2) bad.push('the hostname search ignores case, and also finds the peer side');
+if (hit('vpn', rows, { q: 'core 10.0.0.2' }) !== 1) bad.push('every word must match, in any order');
+if (hit('vpn', rows, { chip: 'down' }) !== 1 || hit('vpn', rows, { chip: 'down', q: 'core' }) !== 1) bad.push('a chip and a search are both needed');
+if (hit('vpn', rows, { chip: 'up', cols: { status: 'down' } }) !== 0) bad.push('a chip and a column filter are both needed');
+if (hit('vpn', rows, { cols: { peer_ip: '10.0.0.1' } }) !== 1) bad.push('a text column filter is contains');
+if (hit('vpn', rows, { cols: { status: 'Up' } }) !== 1) bad.push('a select column filter is the whole value, case ignored');
+const b = o.buildRows('bgp', devices, adj);
+if (b.length !== 2) bad.push('bgp rows must leave out OSPF: ' + b.length);
+if (hit('bgp', b, { chip: 'ibgp' }) !== 1 || hit('bgp', b, { chip: 'ebgp' }) !== 1 || hit('bgp', b, { chip: 'flapping' }) !== 1) bad.push('bgp type and flapping chips');
+if (o.buildRows('ospf', devices, adj).length !== 1) bad.push('ospf rows must leave out BGP');
+if (o.chipCounts('bgp', b).notup !== 1) bad.push('chip counts');
+console.log(JSON.stringify(bad));
+""" % json.dumps(os.path.join(ROOT, "topo", "static", "overview.js"))
+    tmp = os.path.join(TMP, "r79.js")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(script)
+    r = subprocess.run([node, tmp], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        p.append("overview.js did not run: " + r.stderr.strip()[-300:])
+    else:
+        p += json.loads(r.stdout.strip().splitlines()[-1])
     return p
 
 

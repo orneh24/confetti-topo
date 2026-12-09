@@ -35,6 +35,17 @@ def templates_page():
     return render_template("templates_editor.html")
 
 
+OVERVIEW_KINDS = ("vpn", "bgp", "ospf")
+
+
+@bp.route("/overview/<kind>")
+def overview_page(kind):
+    """One table of every IPsec tunnel, BGP peer or OSPF neighbor of every device. Reads the existing read-only APIs."""
+    if kind not in OVERVIEW_KINDS:
+        return jsonify({"error": "unknown overview"}), 404
+    return render_template("overview.html", kind=kind)
+
+
 @bp.route("/backups")
 def backups_page():
     # Not under /configs/: that prefix is the unauthenticated pull endpoint (constraint 28).

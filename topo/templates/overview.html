@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block head %}
+<style>
+.ov-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.ov-bar input[type=search] { min-width: 320px; }
+.ov-bar select { max-width: 180px; }
+#ov-table tr.colfilter td { padding: 2px 4px; background: var(--bg-card); }
+#ov-table tr.colfilter input, #ov-table tr.colfilter select { width: 100%; min-width: 60px; box-sizing: border-box; font-size: 11px; }
+.ov-dim { color: var(--text-dim); }
+</style>
+{% endblock %}
+{% block content %}
+<div class="container stack">
+    <div class="section" data-fold="overview">
+        <div class="section-header"><span id="ov-title">Overview</span> <span id="ov-count"></span></div>
+        <div class="section-body">
+            <div class="status-strip" id="ov-strip"></div>
+            <div class="ov-bar">
+                <input type="search" id="ov-q" placeholder="Search by device name, map name or anything in the row" aria-label="Search by device name, map name or any value in the row">
+                <button type="button" id="ov-clear" title="Clear the search, the chip and every column filter">Clear filters</button>
+                <button type="button" id="ov-copy" title="Copy a link to this page with the filters in it">Copy link</button>
+                <span class="msg" id="ov-msg"></span>
+            </div>
+            <div class="hint">One row per item on every device, from the last poll. The search matches a device's hostname, its map name and its
+                peer's names, and any value in the row; several words must all match. The boxes under the headings filter one column.</div>
+            <div id="ov-kind" data-kind="{{ kind }}" hidden></div>
+            <table data-sortable class="striped compact" id="ov-table">
+                <thead><tr id="ov-head"></tr><tr class="colfilter" id="ov-filters"></tr></thead>
+                <tbody id="ovrows"></tbody>
+            </table>
+            <div class="empty" id="ov-empty" style="display:none"></div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/overview.js"></script>
+{% raw %}
+<script>
+var kind = document.getElementById('ov-kind').getAttribute('data-kind');
+var K = overview.KINDS[kind];
+var rows = [], filterState = { q: '', chip: '', cols: {} };
+var tbody = document.getElementById('ovrows');
+
+function esc(s) {
+    var d = document.createElement('div');
+    d.textContent = s === null || s === undefined ? '' : String(s);
+    return d.innerHTML;
+}
+
+// The filters live in the address (q, chip, f_<column>), so a view can be bookmarked or sent. Nothing is stored.
+function readUrl() {
+    var p = new URLSearchParams(window.location.search);
+    filterState.q = p.get('q') || '';
+    filterState.chip = p.get('chip') || '';
+    K.columns.forEach(function (c) { var v = p.get('f_' + c.key); if (v) { filterState.cols[c.key] = v; } });
+}
+function writeUrl() {
+    var p = new URLSearchParams();
+    if (filterState.q) { p.set('q', filterState.q); }
+    if (filterState.chip) { p.set('chip', filterState.chip); }
+    K.columns.forEach(function (c) { if (filterState.cols[c.key]) { p.set('f_' + c.key, filterState.cols[c.key]); } });
+    var s = p.toString();
+    window.history.replaceState(null, '', window.location.pathname + (s ? '?' + s : ''));
+}
+
+function buildHead() {
+    document.getElementById('ov-title').textContent = K.title;
+    document.title = 'confetti-topo — ' + K.title;
+    var pt = document.getElementById('page-title');
+    if (pt) { pt.textContent = K.title; }
+    document.getElementById('ov-head').innerHTML = K.columns.map(function (c) { return '<th data-col="' + c.key + '">' + esc(c.label) + '</th>'; }).join('');
+    document.getElementById('ov-filters').innerHTML = K.columns.map(function (c) {
+        return '<td>' + (c.select ? '<select data-f="' + c.key + '" aria-label="Filter ' + esc(c.label) + '"></select>'
+            : '<input type="search" data-f="' + c.key + '" placeholder="filter" aria-label="Filter ' + esc(c.label) + '">') + '</td>';
+    }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('#ov-filters [data-f]'), function (el) {
+        el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', function () {
+            filterState.cols[el.getAttribute('data-f')] = el.value;
+            apply();
+        });
+        el.addEventListener('click', function (e) { e.stopPropagation(); });
+    });
+}
+
+// The list of values a select column has seen; keeps the chosen one even when no row has it any more.
+function fillSelects() {
+    K.columns.forEach(function (c) {
+        if (!c.select) { return; }
+        var sel = document.querySelector('#ov-filters select[data-f="' + c.key + '"]');
+        var seen = {};
+        rows.forEach(function (r) { if (r.cells[c.key]) { seen[r.cells[c.key]] = 1; } });
+        var cur = filterState.cols[c.key] || '';
+        if (cur) { seen[cur] = 1; }
+        sel.innerHTML = '<option value="">all</option>' + Object.keys(seen).sort().map(function (v) {
+            return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
+        sel.value = cur;
+    });
+}
+
+function cell(r, c) {
+    var v = r.cells[c.key];
+    if (c.key === 'device') { return '<a href="/devices/' + r.device_id + '">' + esc(v) + '</a>'; }
+    if (c.key === 'peer' && r.peer_device_id) { return '<a href="/devices/' + r.peer_device_id + '">' + esc(v) + '</a>'; }
+    if (c.pill) { return v ? statePill(v) : ''; }
+    return esc(v);
+}
+
+function draw() {
+    tbody.innerHTML = rows.map(function (r) {
+        return '<tr data-ctx="ovrow" data-i="' + r.id + '">' + K.columns.map(function (c) {
+            return '<td>' + cell(r, c) + '</td>'; }).join('') + '</tr>';
+    }).join('');
+    document.getElementById('ov-empty').style.display = rows.length ? 'none' : '';
+    document.getElementById('ov-empty').textContent = 'no ' + K.title.toLowerCase() + ' yet: no polled device has reported any';
+    drawStrip();
+    fillSelects();
+    apply();
+}
+
+function drawStrip() {
+    var counts = overview.chipCounts(kind, rows);
+    statusStrip.render(document.getElementById('ov-strip'), [{ label: 'All', text: String(rows.length), cls: 'idle', on: !filterState.chip,
+        onClick: function () { filterState.chip = ''; drawStrip(); apply(); } }].concat(K.chips.map(function (c) {
+        return { label: c.label, text: String(counts[c.key]), cls: c.bad && counts[c.key] ? 'bad' : 'idle', on: filterState.chip === c.key,
+                 onClick: function () { filterState.chip = filterState.chip === c.key ? '' : c.key; drawStrip(); apply(); } };
+    })));
+}
+
+// Live: runs on every keystroke and after every redraw. A row is hidden with filt-off, so a sort stays.
+function apply() {
+    var shownCount = 0;
+    Array.prototype.forEach.call(tbody.rows, function (tr) {
+        var r = rows[parseInt(tr.getAttribute('data-i'), 10)];
+        if (!r) { return; }
+        var hit = overview.matches(kind, r, filterState);
+        tr.classList.toggle('filt-off', !hit);
+        if (hit) { shownCount++; }
+    });
+    var filtered = shownCount !== rows.length;
+    document.getElementById('ov-count').textContent = '(' + (filtered ? shownCount + ' of ' + rows.length : rows.length) + ')';
+    writeUrl();
+}
+
+function load() {
+    Promise.all([fetch('/api/devices'), fetch(K.api)]).then(function (rs) {
+        if (!rs[0].ok || !rs[1].ok) { throw new Error('HTTP ' + rs[0].status + ' / ' + rs[1].status); }
+        return Promise.all([rs[0].json(), rs[1].json()]);
+    }).then(function (a) {
+        rows = overview.buildRows(kind, a[0], a[1]);
+        document.getElementById('ov-msg').textContent = '';
+        draw();
+    }).catch(function (e) { document.getElementById('ov-msg').textContent = 'could not load: ' + e.message; });
+}
+
+function setInputs() {
+    document.getElementById('ov-q').value = filterState.q;
+    Array.prototype.forEach.call(document.querySelectorAll('#ov-filters input[data-f]'), function (el) { el.value = filterState.cols[el.getAttribute('data-f')] || ''; });
+}
+
+document.getElementById('ov-q').addEventListener('input', function () { filterState.q = this.value; apply(); });
+document.getElementById('ov-clear').addEventListener('click', function () {
+    filterState = { q: '', chip: '', cols: {} };
+    setInputs(); fillSelects(); drawStrip(); apply();
+});
+document.getElementById('ov-copy').addEventListener('click', function () {
+    var msg = document.getElementById('ov-msg');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(window.location.href).then(function () { msg.textContent = 'link copied'; }, function () { msg.textContent = window.location.href; });
+    } else { msg.textContent = window.location.href; }
+});
+
+ctxMenu.register('ovrow', function (tr) {
+    var r = rows[parseInt(tr.getAttribute('data-i'), 10)];
+    if (!r) { return null; }
+    var items = [
+        { label: 'Open device', action: function () { window.location.href = '/devices/' + r.device_id; } },
+        { label: 'Show device on map', action: function () { window.location.href = '/topology?device=' + r.device_id; } },
+    ];
+    if (r.peer_device_id) { items.push({ label: 'Open peer device', action: function () { window.location.href = '/devices/' + r.peer_device_id; } }); }
+    items.push({ label: 'Copy row', action: function () { ctxMenu.copy(K.columns.map(function (c) { return r.cells[c.key]; }).join('\t')); } });
+    return { title: K.title, items: items };
+});
+
+buildHead();
+readUrl();
+setInputs();
+load();
+setInterval(function () { if (!document.hidden) { load(); } }, 15000);
+</script>
+{% endraw %}
+{% endblock %}

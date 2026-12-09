@@ -373,8 +373,36 @@ function seedBelow(ids, placed, opt) {
     return out;
 }
 
+// After physics settles, a few new devices can sit on each other (each is pulled to its linked hub). Moves the ones in ids
+// that meet another node's icon-and-name box to the nearest free place on rings round where they are, facing away from the
+// middle of the map first. Nodes not in ids never move. Returns {id: {x, y}} for the ones moved; one that finds no free place stays.
+var SPREAD_W = 80, SPREAD_UP = 30, SPREAD_DOWN = 55, SPREAD_RINGS = [100, 170, 240, 310];
+function spreadFree(ids, pos) {
+    var all = Object.keys(pos), out = {}, cx = 0, cy = 0;
+    all.forEach(function (k) { cx += pos[k].x; cy += pos[k].y; });
+    cx /= Math.max(all.length, 1); cy /= Math.max(all.length, 1);
+    function clash(id, x, y) {
+        return all.some(function (k) {
+            return k !== id && Math.abs(pos[k].x - x) < 2 * SPREAD_W && pos[k].y - y < SPREAD_DOWN + SPREAD_UP && y - pos[k].y < SPREAD_DOWN + SPREAD_UP;
+        });
+    }
+    ids.slice().sort().forEach(function (id) {
+        var p = pos[id];
+        if (!p || !clash(id, p.x, p.y)) { return; }
+        var base = Math.atan2(p.y - cy, p.x - cx);
+        for (var r = 0; r < SPREAD_RINGS.length; r++) {
+            for (var k = 0; k < 16; k++) {
+                var a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;   // away from the middle first, then either side
+                var x = p.x + SPREAD_RINGS[r] * Math.cos(a), y = p.y + SPREAD_RINGS[r] * Math.sin(a);
+                if (!clash(id, x, y)) { pos[id] = { x: x, y: y }; out[id] = pos[id]; return; }
+            }
+        }
+    });
+    return out;
+}
+
 if (typeof module !== 'undefined') {
-    module.exports = { seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
+    module.exports = { spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
                        curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
                        treeRows: treeRows, homeGroups: homeGroups,

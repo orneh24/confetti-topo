@@ -977,9 +977,22 @@ function tuckUnknown() {
     if (moved.length) { savePositions(moved); }
 }
 
+// Devices that had no saved place end clear of every other node (physics pulls each to its hub, so some land on each other).
+var seeded = [];
+function spreadSeeded() {
+    var ids = seeded;
+    seeded = [];
+    if (!ids.length || treeOn || readOnlyView() || layoutMode === 'site') { return; }
+    var pos = network.getPositions(), dev = {};
+    Object.keys(pos).forEach(function (id) { if (id.indexOf('dev:') === 0) { dev[id] = pos[id]; } });
+    var moved = spreadFree(ids.filter(function (id) { return dev[id]; }), dev);
+    Object.keys(moved).forEach(function (id) { network.moveNode(id, moved[id].x, moved[id].y); });
+}
+
 function settled() {
     network.setOptions({ physics: { enabled: false } });
     nodeSet.update(nodeSet.getIds().map(function (id) { return { id: id, fixed: false }; }));
+    spreadSeeded();
     // The default first layout: a map with no saved places at all gets one block per BGP AS (saved places are never moved).
     if (tidyOnSettle) { tidyOnSettle = false; tidyAsAreas(); }
     tuckUnknown();
@@ -1999,6 +2012,7 @@ function load() {
             // (devices only: an unknown node starts where physics puts it, by its device)
             var below = seedBelow(newFree.filter(isDeviceItem).map(function (it) { return it.id; }), Object.values(network.getPositions(nodeSet.getIds())));
             newFree.forEach(function (it) { if (below[it.id]) { it.x = below[it.id].x; it.y = below[it.id].y; } });
+            seeded = newFree.filter(isDeviceItem).map(function (it) { return it.id; });
             // A node already on screen keeps the place the viewer sees, not an older one from the server.
             // (a new tree shape moves every node; the same shape keeps what the viewer dragged)
             items.forEach(function (it) { if (nodeSet.get(it.id) && !treeChanged) { delete it.x; delete it.y; } });
@@ -2025,6 +2039,7 @@ function load() {
             var free = items.filter(function (it) { return it.x === undefined && isDeviceItem(it); });
             var start = seedBelow(free.map(function (it) { return it.id; }), items.filter(function (it) { return it.x !== undefined; }));
             free.forEach(function (it) { if (start[it.id]) { it.x = start[it.id].x; it.y = start[it.id].y; } });
+            seeded = free.map(function (it) { return it.id; });
         }
         nodeSet = new vis.DataSet(items);
         edgeSet = new vis.DataSet(toVisEdges(data.edges));

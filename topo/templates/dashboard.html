@@ -168,6 +168,15 @@ table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
 <script src="/static/compare.js"></script>
 <script>
 DashGrid.init({ container: '.container', prefix: 'confetti-topo', autoSort: true });
+// The layout buttons (made by dashgrid.js, shared with confetti-traffic) live at the right end of the poll bar.
+(function () {
+    var bar = document.querySelector('.dg-bar'), pb = document.getElementById('pollbar');
+    if (!bar || !pb) { return; }
+    bar.style.padding = '0';
+    bar.style.marginLeft = 'auto';
+    pb.appendChild(bar);
+    document.getElementById('pb-msg').style.marginLeft = '0';   // the message sits left of the buttons, not pushing them
+})();
 function kv(k, v, cls) {
     return '<div class="kv"><span class="k">' + k + '</span><span class="v' +
         (cls ? ' ' + cls : '') + '">' + v + '</span></div>';

@@ -18,9 +18,11 @@
 {# IPAM, Templates and Backups: Classic shows them on their own row (Tools) under the first row; every other layout lists
    them with the rest. Settings is last (all_pages), except that Conflicts with nothing open comes after it. #}
 {% set tools_pages = [('/ipam', 'IPAM'), ('/templates', 'Templates'), ('/backups', 'Backups')] %}
-{% set all_pages = main_pages + tools_pages + [('/settings', 'Settings')] + ([] if open_conflicts else [conflicts_page]) %}
+{# Overview: one page per protocol type, all devices in one table (Classic: its own row under Tools). #}
+{% set overview_pages = [('/overview/vpn', 'VPN tunnels'), ('/overview/bgp', 'BGP peers'), ('/overview/ospf', 'OSPF neighbors')] %}
+{% set all_pages = main_pages + tools_pages + overview_pages + [('/settings', 'Settings')] + ([] if open_conflicts else [conflicts_page]) %}
 {% set attn = '/conflicts' if open_conflicts else '' %}
-{% set here = '/' if request.path == '/' else '/' + request.path.strip('/').split('/')[0] %}
+{% set here = '/' if request.path == '/' else (request.path.rstrip('/') if request.path.startswith('/overview/') else '/' + request.path.strip('/').split('/')[0]) %}
 <body class="{% block body_class %}{% endblock %}">
 
 <!-- Modern layout only: a menu down the left side. Hidden in the others. -->
@@ -36,7 +38,7 @@
     <div class="header-left">
         <h1>CONFETTI TOPO</h1>
         <span class="page-title" id="page-title">{% block page_title %}{{ self.title() }}{% endblock %}</span>
-        {% for path, label in all_pages %}{% set tool = (path, label) in tools_pages %}
+        {% for path, label in all_pages %}{% set tool = (path, label) in tools_pages or (path, label) in overview_pages %}
         {% if path == here %}<span class="btn-nav-current{% if tool %} tools-nav{% endif %}{% if path == attn %} nav-attn{% endif %}">{{ label }}</span>
         {% else %}<a href="{{ path }}" class="btn-nav{% if tool %} tools-nav{% endif %}{% if path == attn %} nav-attn{% endif %}">{{ label }}</a>{% endif %}
         {% endfor %}
@@ -58,6 +60,14 @@
 <div class="nav-row-tools" aria-label="Tools pages">
     <span class="nav-row-label">Tools</span>
     {% for path, label in tools_pages %}
+    {% if path == here %}<span class="btn-nav-current">{{ label }}</span>
+    {% else %}<a href="{{ path }}" class="btn-nav">{{ label }}</a>{% endif %}
+    {% endfor %}
+</div>
+<!-- Classic layout only: the Overview pages (every VPN tunnel, BGP peer, OSPF neighbor in one table) on a third row. -->
+<div class="nav-row-tools nav-row-overview" aria-label="Overview pages">
+    <span class="nav-row-label">Overview</span>
+    {% for path, label in overview_pages %}
     {% if path == here %}<span class="btn-nav-current">{{ label }}</span>
     {% else %}<a href="{{ path }}" class="btn-nav">{{ label }}</a>{% endif %}
     {% endfor %}
