@@ -127,7 +127,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     <label class="hist-label" title="Link labels. Default: BGP and OSPF labels always show, LLDP, subnet and default-route labels on hover. Hover only: every label on hover or selection. Off: no labels. Only this browser remembers it">Labels
         <select id="label-sel" onchange="setLabelMode(this.value)"><option value="default" selected>Default</option><option value="hover">Hover only</option><option value="off">Off</option></select></label>
     <label class="hist-label" title="Free: the saved places. Hierarchical: a tree from the best connected device, one row per hop (not saved). By site: each site in its own box, rows from the best connected device of the site; these places are saved and can be dragged. Only this browser remembers the choice">Layout
-        <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="free" selected>Free</option><option value="tree">Hierarchical</option><option value="site">By site</option></select></label>
+        <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="free" selected>Free</option><option value="tree">Hierarchical</option><option value="tree-lr">Hierarchical (left to right)</option><option value="site">By site</option></select></label>
     <label class="hist-label" id="bundle-label" style="display:none" title="By site only: the links between two sites are drawn as one line with a count. Click that line, or select a device, to see its links. A session that is down is always drawn. Only this browser remembers it">
         <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle site links</label>
     </div>
@@ -382,6 +382,8 @@ function oneVisNode(n, GROUP_COLOR) {
 // An LLDP, subnet or default-route link shows its label only while the pointer is on it or it is selected (many default
 // routes say the same "default via X"); BGP and OSPF links always show theirs. A group's "N links" label is a summary, so it stays.
 var hoveredEdge = null;
+var TREE_LABELS_MAX = 8;   // more always-shown labels than this in a tree layout: healthy ones show on hover only
+var treeCrowded = false;
 var lldpLabels = {};   // edge id -> the full label of an LLDP link
 var restLabels = {};   // link id -> what it says while not pointed at (a bundle's count)
 
@@ -400,6 +402,7 @@ function edgeLabel(e) {
     // With a device selected, its healthy links say nothing until pointed at: "established" eight times hides the one down.
     var focus = focusId();
     if (focus && !group && e.up !== false && !e.flapping && (e.from === focus || e.to === focus)) { hoverOnly = true; }
+    if (treeCrowded && !group && e.up !== false && !e.flapping) { hoverOnly = true; }
     if (!hoverOnly) { return text; }
     lldpLabels[id] = text;
     return (id === hoveredEdge || id === selectedLink) ? text : '';
@@ -512,10 +515,12 @@ function laneFit(item, pos) {
     var a = pos[item.from], b = pos[item.to];
     return laneSmooth(item.lane + (item.bow || 0), a && b ? Math.hypot(b.x - a.x, b.y - a.y) : LANE_GUESS);
 }
+// In a tree layout, the coordinate two nodes of one row share: links along a row always bend (bowOffsets).
+function bowAlong() { return treeOn ? (layoutMode === 'tree-lr' ? 'x' : 'y') : undefined; }
 function withLanes(items) {
     var lanes = laneOffsets(items, LANE_GAP + 4 * Math.max(0, lineScale() - 1));
     var pos = network ? network.getPositions() : {};
-    var bows = bowOffsets(items, pos);   // round a node in the way
+    var bows = bowOffsets(items, pos, bowAlong());   // round a node in the way
     items.forEach(function (it) { it.lane = lanes[it.id]; it.bow = bows[it.id]; it.smooth = laneFit(it, pos); });
     return items;
 }
@@ -523,7 +528,7 @@ var lanesAsked = false;
 function fitLanes() {
     lanesAsked = false;
     if (!network || !edgeSet) { return; }
-    var pos = network.getPositions(), changed = [], all = edgeSet.get(), bows = bowOffsets(all, pos);
+    var pos = network.getPositions(), changed = [], all = edgeSet.get(), bows = bowOffsets(all, pos, bowAlong());
     all.forEach(function (e) {
         e.bow = bows[e.id];
         var s = laneFit(e, pos), was = e.smooth;
@@ -1274,14 +1279,18 @@ function treePositions(data, masterId, options) {
                               stagger: data.nodes.length > BIG_MAP }, options || {});
     opt.near = adj;
     var pos = treeRows(order, depth, parent, name, opt);
-    var below = order.length ? Math.max.apply(null, order.map(function (id) { return pos[id].y; })) + TREE_GAPY : 0;
+    var below = order.length ? Math.max.apply(null, order.map(function (id) { return pos[id].y; })) + opt.gapY : 0;
     var rest = data.nodes.map(function (n) { return n.id; }).filter(function (id) { return depth[id] === undefined; });
     rest.sort(function (a, b) { return name(a) < name(b) ? -1 : (name(a) > name(b) ? 1 : 0); });
     var y0 = below + 60;
     rest.forEach(function (id, k) {
         var inRow = Math.min(8, rest.length - Math.floor(k / 8) * 8);
-        pos[id] = { x: ((k % 8) - (inRow - 1) / 2) * TREE_GAPX, y: y0 + Math.floor(k / 8) * TREE_GAPY };
+        pos[id] = { x: ((k % 8) - (inRow - 1) / 2) * opt.gapX, y: y0 + Math.floor(k / 8) * opt.gapY };
     });
+    // Left to right: the same tree turned on its side (a hop is a column, siblings stack down it).
+    if (opt.leftRight) {
+        Object.keys(pos).forEach(function (id) { pos[id] = { x: pos[id].y, y: pos[id].x }; });
+    }
     return pos;
 }
 
@@ -1296,11 +1305,21 @@ var layoutPicked = false;   // this browser has a saved layout choice
 var siteRelayout = false;   // the next load lays every device out by site again (By site was just picked)
 var BIG_MAP = 20;           // more devices than this: start with fewer layers and By site (only without a saved choice)
 
+var LAYOUT_MODES = ['free', 'tree', 'tree-lr', 'site'];
+function isTreeMode() { return layoutMode === 'tree' || layoutMode === 'tree-lr'; }
+// This browser never switched AS areas on or off itself (the saved choice, AS_AREAS_KEY, is empty).
+function asNoChoice() {
+    try { return localStorage.getItem(AS_AREAS_KEY) === null; } catch (e) { return false; }
+}
+
 function restoreLayoutMode() {
     var v = null;
     try { v = localStorage.getItem(LAYOUT_KEY); } catch (e) { v = null; }
-    layoutPicked = v === 'free' || v === 'tree' || v === 'site';
-    layoutMode = v === 'tree' || v === 'site' ? v : 'free';
+    // ?layout= (a shared link) beats the saved choice for this visit. It is not saved, and By site then uses the saved places.
+    var linked = new URLSearchParams(window.location.search).get('layout');
+    if (LAYOUT_MODES.indexOf(linked) >= 0) { v = linked; }
+    layoutPicked = v === 'free' || v === 'tree' || v === 'tree-lr' || v === 'site';
+    layoutMode = v === 'tree' || v === 'tree-lr' || v === 'site' ? v : 'free';
     document.getElementById('layout-sel').value = layoutMode;
     updateBundleBox();
 }
@@ -1346,10 +1365,21 @@ function closeBundle(key) {
 }
 
 function setLayoutMode(value) {
-    layoutMode = value === 'tree' || value === 'site' ? value : 'free';
+    layoutMode = value === 'tree' || value === 'tree-lr' || value === 'site' ? value : 'free';
     updateBundleBox();
     layoutPicked = true;
     try { localStorage.setItem(LAYOUT_KEY, layoutMode); } catch (e) { /* not remembered */ }
+    // The address bar says the layout, so a copied link shows it (other parts of the link are kept).
+    try {
+        var url = new URL(window.location.href);
+        url.searchParams.set('layout', layoutMode);
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* the bar stays as it was */ }
+    // AS areas start off in By site and, on a big map, in a tree; on again elsewhere. Only while this browser has not chosen.
+    if (asNoChoice()) {
+        var devs = rawData ? rawData.nodes.filter(function (n) { return n.id.indexOf('dev:') === 0; }).length : 0;
+        setLayerButton(document.getElementById('as-btn'), !(layoutMode === 'site' || (isTreeMode() && devs > BIG_MAP)));
+    }
     siteRelayout = layoutMode === 'site';
     resetTree();   // new network: leaving the tree must bring the saved places back
 }
@@ -1491,7 +1521,7 @@ function autoRoot(data) {
 
 function treeRoot(data) {
     if (masterNode) { return masterNode; }
-    return layoutMode === 'tree' ? autoRoot(data) : null;
+    return layoutMode === 'tree' || layoutMode === 'tree-lr' ? autoRoot(data) : null;
 }
 
 function treeKey(data, root) {
@@ -1828,7 +1858,7 @@ function load() {
         renderDeviceList();
         data = groupUnknown(hideFiltered(data));
         var root = treeRoot(data);
-        var tree = root ? treePositions(data, root) : null;
+        var tree = root ? treePositions(data, root, layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260 } : null) : null;
         var treeChanged = false;
         if (tree) {
             var tkey = treeKey(data, root);
@@ -1841,6 +1871,8 @@ function load() {
             lastTreeKey = '';
         }
         treeOn = !!tree;
+        // A crowded tree: the always shown labels (BGP, OSPF, IPsec) pile up in its rows, so healthy ones wait for the pointer.
+        treeCrowded = treeOn && !comparing && data.edges.filter(function (e) { return e.layer === 'bgp' || e.layer === 'ospf' || e.layer === 'ipsec'; }).length > TREE_LABELS_MAX;
         updateMasterBar();
         cmpGrouped = cmpOption('cmp-group-btn');
         // A big map, first time in this browser: start with fewer layers, and By site when nothing is placed yet.
@@ -1870,6 +1902,8 @@ function load() {
                 // The AS boxes would sit over the site boxes: off, unless this browser chose either way before.
                 try { if (localStorage.getItem(AS_AREAS_KEY) === null) { setLayerButton(document.getElementById('as-btn'), false); } } catch (e) { /* stays on */ }
             }
+            // A tree cuts across the AS: on a big map the boxes would pile up. Off unless this browser chose (not saved).
+            if (isTreeMode() && asNoChoice()) { setLayerButton(document.getElementById('as-btn'), false); }
         }
         layersAuto = false;
         var sitePlaced = [];
@@ -1915,6 +1949,16 @@ function load() {
         } else { lastGroupKey = ''; }
         nodeSite = {};
         data.nodes.forEach(function (n) { if (n.id.indexOf('dev:') === 0) { nodeSite[n.id] = n.site || ''; } });
+        // A subnet dot whose devices are all in one site sits in that site's box (By site draws the box round it too).
+        data.nodes.forEach(function (n) {
+            if (n.id.indexOf('subnet:') !== 0) { return; }
+            var sites = {};
+            data.edges.forEach(function (e) {
+                var other = e.from === n.id ? e.to : (e.to === n.id ? e.from : null);
+                if (other && nodeSite[other] !== undefined) { sites[nodeSite[other]] = true; }
+            });
+            if (Object.keys(sites).length === 1) { nodeSite[n.id] = Object.keys(sites)[0]; }
+        });
         nodeAs = {};
         data.nodes.forEach(function (n) { if (n.asn !== null && n.asn !== undefined) { nodeAs[n.id] = n.asn; } });
         lastEdges = data.edges;

@@ -2,8 +2,9 @@
 
     python scripts/seed_big_lab.py big-lab.db [devices=60] [sites=5]
 
-It first runs seed_mock_lab.py (the small lab: lab-rtr-a/b/c and the firewall), then adds `devices` routers and
-switches spread over `sites` sites (names big-<site>-<n>, addresses in 198.18.0.0/15 and 10.x, serials 9SIMBIG...):
+It first runs seed_mock_lab.py (the small lab: routers, firewall, switches, a Confetti node and a host), then adds
+`devices` routers and switches spread over `sites` sites (names big-<site>-<n>, addresses in 198.18.0.0/15 and 10.x,
+serials 9SIMBIG...) plus a PAN-OS firewall and a Confetti node in every site:
 a chain of cables per site, iBGP inside a site, eBGP between the site hubs, routes (connected, local, a default
 route up the chain and a static route to every other site) for the Find page's route lookup, some failing, drifted
 and unreachable devices, ~2000 events over 7 days (BGP and interface flaps that end where they began, route and
@@ -133,6 +134,24 @@ def main():
                 route(prev, "10.{}.0.0/16".format(100 + j), "bgp", net + ".2", "", "00:{:02d}:10".format(rnd.randint(1, 59)))
             route(hub, "0.0.0.0/0", "static", net + ".1")
 
+    # One PAN-OS firewall and one Confetti Traffic node per site, so every device type is in every site. They are
+    # not in `devs` (no events, routes or syslog of their own), only an interface, a cable and a polled-now state.
+    for k in range(N_SITES):
+        hub = by_site[k][0]
+        sw = next((d for d in by_site[k] if d["switch"]), hub)
+        for host, ip_end, fields, local, remote_if, peer, peer_if in (
+                ("big-{}-fw".format(chr(ord("a") + k)), 200, {"model": "PA-VM", "role": "firewall", "vendor": "paloalto",
+                                                              "platform": "paloalto_panos"}, "ethernet1/1", "GigabitEthernet7", hub, "GigabitEthernet7"),
+                ("big-{}-node".format(chr(ord("a") + k)), 201, {"model": "VM", "role": "node", "vendor": "alpine",
+                                                                "platform": "confetti_node"}, "eth0", "eth0", sw, "GigabitEthernet1/0/9")):
+            ip = "198.18.{}.{}".format(k, ip_end)
+            did = identity.ingest(conn, [("mgmt_ip", ip), ("hostname", host)],
+                                  dict(fields, hostname=host, mgmt_ip=ip, site=sites[k], os_version="11.1.4"), "manual")
+            conn.execute("UPDATE devices SET poll_state='idle', next_poll_at='2099-01-01 00:00:00', last_poll_ok=?, reachable=1 "
+                         "WHERE id=?", (now, did))
+            other = {"id": did, "host": host, "ip": ip, "ifaces": []}
+            add_if(other, local, "to " + peer["host"], "10.{}.{}.1".format(210 + k, ip_end), 30)
+            cable(other, local, peer, peer_if)
     # A few VPN tunnels between hubs of far sites (the IPsec layer).
     for k in range(N_SITES - 2):
         a, b = by_site[k][0], by_site[k + 2][0]

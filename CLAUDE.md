@@ -182,14 +182,14 @@ unique owner of that address (constraint 12), else a `ghost:peer:<ip>` shared wi
 with an address in the same subnet (orange): two devices get one line, three or more meet at a `subnet:<cidr>` node (`device_type`
 `subnet`, not a ghost, `device_id` null); a subnet holding a device's `mgmt_ip`, a /32 and a subnet with one device draw nothing;
 a port reported not up draws the line red and dashed. Constraint 23.
-The **Layout** dropdown (Free / Hierarchical, `confetti-topo-layout-mode`, per browser) lays the map out as the focus tree does
+The **Layout** dropdown (Free / Hierarchical / Hierarchical (left to right) / By site, `confetti-topo-layout-mode` `free|tree|tree-lr|site`, per browser) lays the map out as the focus tree does
 (`treePositions`), from the Focus device if one is set, else from the shown device with the most links (`autoRoot`); places are
-never saved (`treeOn`). **By site** (`site`) is different: `sitePositions` puts each site (nodes carry `site`: `devices.site`, or when that is empty
+never saved (`treeOn`). Left to right (`tree-lr`) is the same tree turned on its side (`treePositions` option `leftRight`: one column per hop, the root on the left; Focus follows the picked direction). **By site** (`site`) is different: `sitePositions` puts each site (nodes carry `site`: `devices.site`, or when that is empty
 `AS <n>` from the device's BGP AS, so different AS are different sites; worked out in `topology.build`, never stored, and a
 device that has saved places moves into a new group only on Re-arrange or when By site is picked again) in its own block, laid out
 with `treePositions` from the site's `autoRoot`, blocks packed in rows; the places ARE saved and can be dragged, a new device goes
 right of its site's last row, or on a row below when that would run into another site's box (`siteSlot`), a subnet dot goes under
-its lowest device, midway between them when it spans sites (`placeSubnets`; sites with no placed device at all come as whole blocks under
+its lowest device (inside that site's box when all its devices share a site), midway between them when it spans sites (`placeSubnets`; sites with no placed device at all come as whole blocks under
 the map, `newSiteBlocks`, and a row of 6 takes no more), and the page draws a solid box per site under the AS
 areas (`drawSiteAreas`). On a
 map with more than `BIG_MAP` (20) devices, a browser with no saved choice starts with LLDP, BGP and IPsec shown, plus OSPF when a
@@ -867,8 +867,12 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     the mean place of the linked nodes above, a wide row wraps, and only a map of more than `BIG_MAP` devices staggers rows (on a
     small one a staggered node sits in the way of its neighbours' links). Tidy AS areas puts a node with no AS under the AS it
     links to most. A link that would run through another node bends round it (`bowOffsets`, refitted when nodes move); all
-    links of a pair bend together, and bending moves no node. Saved places change only on Tidy AS areas, Re-arrange or picking
-    By site again. Checked by R72.
+    links of a pair bend together, and bending moves no node. In a tree layout a link between two nodes of one row (column,
+    left to right) always bends 70 px or more off it (`bowOffsets` 3rd argument): straight it would run through the name under
+    the upper node. A tree layout starts with AS areas off on a big map (no saved choice, not saved) and, with more than
+    `TREE_LABELS_MAX` BGP / OSPF / IPsec links, shows only problem labels until pointed at (`treeCrowded`). `?layout=`
+    (`free|tree|tree-lr|site`) picks the layout for one visit without saving it, and a pick updates the address bar.
+    Saved places change only on Tidy AS areas, Re-arrange or picking By site again. Checked by R72 (R73 for the labels).
 
 55. **A card never hides what was picked, and shows the current state without throwing typing away.** The device card lists down
     links first, then flapping, and marks them. After a refresh an open card is drawn again, found by its two ends, protocol and

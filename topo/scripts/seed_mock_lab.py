@@ -1,6 +1,7 @@
 """Fill a NEW scratch database with a fake lab, for README screenshots and demos.
 
-Three routers and a Palo Alto firewall (documentation-range IPs, fake serials 9SIMLAB000x), their
+Three routers, a Palo Alto firewall, an IOS switch, an SNMP switch, a Confetti Traffic node and a plain
+host (one of every device type; documentation-range IPs, fake serials 9SIMLAB000x), their
 interfaces, IPsec tunnels, LLDP/OSPF/BGP neighbours (some resolve, some stay ghosts), one
 unknown LLDP neighbour waiting to be added, one identity conflict, a few
 change events, a config template with two running-config backups per router (one
@@ -43,11 +44,13 @@ INTERFACES = {
         ("GigabitEthernet3", "to lab-rtr-c", "10.0.13.1", 30),
         ("GigabitEthernet4", "shared LAN", "10.50.0.1", 24),
         ("GigabitEthernet5", "to lab-fw-1", "10.0.14.2", 24),
+        ("GigabitEthernet6", "to lab-sw-1", "10.0.20.1", 24),
         ("Loopback0", "router id", "10.255.0.1", 32)],
     1: [("GigabitEthernet1", "mgmt", "192.0.2.171", 24),
         ("GigabitEthernet2", "to lab-rtr-a", "10.0.12.2", 24),
         ("GigabitEthernet3", "to lab-rtr-c", "10.0.23.1", 24),
         ("GigabitEthernet4", "shared LAN", "10.50.0.2", 24),
+        ("GigabitEthernet5", "to lab-sw-1", "10.0.21.1", 24),
         ("Loopback0", "router id", "10.255.0.2", 32)],
     2: [("GigabitEthernet1", "mgmt", "192.0.2.167", 24),
         ("GigabitEthernet2", "to lab-rtr-b", "10.0.23.2", 24),
@@ -60,6 +63,25 @@ INTERFACES = {
 FIREWALL = ("lab-fw-1", "192.0.2.20", "9SIMLAB0005", "11.1.4")
 FIREWALL_INTERFACES = [("ethernet1/1", "to lab-rtr-a", "10.0.14.1", 24), ("loopback.1", "VPN address", "10.255.0.4", 32),
                        ("tunnel.100", "to lab-rtr-b", "10.99.0.1", 30)]
+
+# The other device kinds (indexes 4..7 in `every`). hostname, mgmt_ip, serial, fields, interfaces
+# (name, description, ip, prefix_len, oper_status). device_type() draws them as switch, switch, linux and host.
+EXTRA_DEVICES = [
+    ("lab-sw-1", "192.0.2.30", "9SIMLAB0006",
+     {"os_version": "15.2(4)E10", "model": "WS-C3560CX", "role": "switch"},
+     [("GigabitEthernet0/0", "mgmt", "192.0.2.30", 24, "up"), ("GigabitEthernet1/0/1", "to lab-rtr-a", None, 0, "up"),
+      ("GigabitEthernet1/0/2", "to lab-rtr-b", None, 0, "up"), ("GigabitEthernet1/0/3", "to lab-snmp-sw-2", None, 0, "up"),
+      ("GigabitEthernet1/0/4", "spare", None, 0, "down"), ("GigabitEthernet1/0/5", "lab-node-1", None, 0, "up")]),
+    ("lab-snmp-sw-2", "192.0.2.31", "9SIMLAB0007",
+     {"os_version": "15.2(7)E3", "model": "WS-C2960X", "role": "switch", "vendor": "cisco", "platform": "snmp"},
+     [("Vlan1", "mgmt", "192.0.2.31", 24, "up"), ("GigabitEthernet0/1", "uplink", None, 0, "up")]),
+    ("lab-node-1", "192.0.2.40", None,
+     {"os_version": "alpine 3.19", "model": "VM", "role": "node", "vendor": "alpine", "platform": "confetti_node"},
+     [("eth0", "", "192.0.2.40", 24, "up")]),
+    ("lab-srv-1", "192.0.2.60", None,
+     {"os_version": "", "model": "", "role": "server", "vendor": "linux", "platform": "snmp"},
+     [("eth0", "shared LAN", "10.50.0.20", 24, "up"), ("eth1", "mgmt", "192.0.2.60", 24, "up")]),
+]
 
 # device index, tunnel, interface, local ip, peer ip, status, the device's word, IKE version, algorithms, packets in/out
 VPN = [
@@ -83,6 +105,12 @@ LLDP = [
     (2, "GigabitEthernet4", "sw-access-1", "Fa0/24", None, "192.0.2.50"),
     (0, "GigabitEthernet5", "lab-fw-1", "ethernet1/1", 3, "192.0.2.20"),
     (3, "ethernet1/1", "lab-rtr-a", "GigabitEthernet5", 0, "192.0.2.10"),
+    # the switch (4) cables to both routers (only lab-rtr-a reports its end), the SNMP switch (5) and the node (6)
+    (4, "GigabitEthernet1/0/1", "lab-rtr-a", "GigabitEthernet6", 0, "192.0.2.10"),
+    (0, "GigabitEthernet6", "lab-sw-1", "GigabitEthernet1/0/1", 4, "192.0.2.30"),
+    (4, "GigabitEthernet1/0/2", "lab-rtr-b", "GigabitEthernet5", 1, "192.0.2.171"),
+    (4, "GigabitEthernet1/0/3", "lab-snmp-sw-2", "GigabitEthernet0/1", 5, "192.0.2.31"),
+    (6, "eth0", "lab-sw-1", "GigabitEthernet1/0/5", 4, "192.0.2.30"),
 ]
 
 LAB_AS = 65000   # all three routers: the 65000 peers are iBGP, the 64500 / 64501 ones eBGP
@@ -112,6 +140,7 @@ EVENTS = [
     (8, 0, "vpn_state", "warning", "lab-rtr-a: VPN tunnel Tunnel13 to 10.255.0.3: down", "up -> down"),
     (180, 3, "vpn_added", "info", "lab-fw-1: VPN tunnel TO-BRANCH to 203.0.113.44: up", ""),
     (4, 1, "bgp_flapping", "warning", "lab-rtr-b BGP peer 198.51.100.7: flapping", "3 changes in 60 min"),
+    (15, 4, "interface_down", "warning", "lab-sw-1 GigabitEthernet1/0/4: down", "up -> down"),
 ]
 
 # The BGP peer that flaps (device index, peer_ip) and when its changes were seen (minutes ago), see flap.py.
@@ -120,7 +149,8 @@ FLAPPING = (1, "198.51.100.7", [(40, "reset"), (22, "state"), (9, "state")])
 
 # Where the nodes sit on the map, so the screenshots are readable. The page places the unknown nodes itself.
 PLACES = {"lab-fw-1": (0, -300), "lab-rtr-a": (-340, -40), "lab-rtr-b": (340, -40), "lab-rtr-c": (0, 270),
-          "subnet:10.50.0.0/24": (0, 70)}
+          "subnet:10.50.0.0/24": (0, 70), "lab-sw-1": (-340, -330), "lab-snmp-sw-2": (-620, -330),
+          "lab-node-1": (-340, -540), "lab-srv-1": (200, 170)}
 
 # minutes ago, router index, severity, mnemonic, message
 SYSLOG = [
@@ -203,7 +233,34 @@ def main():
     for name, desc, ip, plen in FIREWALL_INTERFACES:
         conn.execute("INSERT INTO interfaces (device_id, name, description, ip, prefix_len, network, oper_status, last_seen) "
                      "VALUES (?,?,?,?,?,?, 'up', ?)", (fw, name, desc, ip, plen, ios._network(ip, plen), now))
-    every = ids + [fw]
+    # One more device of every other kind: an IOS switch, an SNMP switch, a Confetti Traffic node and a plain host.
+    extra = []
+    for host, ip, serial, fields, ifaces in EXTRA_DEVICES:
+        cands = [("mgmt_ip", ip), ("hostname", host)] + ([("serial", serial)] if serial else [])
+        more = {"serial": serial} if serial else {}
+        dev = identity.ingest(conn, cands, dict(fields, hostname=host, mgmt_ip=ip, site="lab", **more), "manual")
+        conn.execute("UPDATE devices SET poll_state='idle', next_poll_at='2099-01-01 00:00:00', last_poll_ok=?, reachable=1 "
+                     "WHERE id=?", (now, dev))
+        for name, desc, ifip, plen, oper in ifaces:
+            conn.execute("INSERT INTO interfaces (device_id, name, description, ip, prefix_len, network, admin_status, oper_status, "
+                         "speed, duplex, mtu, last_seen) VALUES (?,?,?,?,?,?, 'up', ?, '1000', 'full', 1500, ?)",
+                         (dev, name, desc, ifip, plen, ios._network(ifip, plen) if ifip else None, oper, now))
+        extra.append(dev)
+    sw1, node1 = extra[0], extra[2]
+    conn.execute("INSERT INTO device_sources (device_id, source, ref, first_seen, last_seen) VALUES (?, 'confetti', "
+                 "'http://traffic.example.test:8080', ?, ?)", (node1, now, now))
+    for vid, name, ports in ((1, "default", "Gi1/0/6-24"), (10, "servers", "Gi1/0/5"), (20, "voice", "")):
+        conn.execute("INSERT INTO vlans (device_id, vlan_id, name, status, ports, last_seen) VALUES (?,?,?,'active',?,?)",
+                     (sw1, vid, name, ports, now))
+    for port, mode in (("GigabitEthernet1/0/1", "on"), ("GigabitEthernet1/0/2", "on"), ("GigabitEthernet1/0/3", "on")):
+        conn.execute("INSERT INTO trunks (device_id, port, mode, encapsulation, status, native_vlan, allowed, active, last_seen) "
+                     "VALUES (?,?,?,'802.1q','trunking',1,'1-4094','1,10,20',?)", (sw1, port, mode, now))
+    conn.execute("INSERT INTO stp (device_id, mode, root_for, blocking_vlans, instances, last_seen) VALUES (?,?,?,?,?,?)",
+                 (sw1, "rapid-pvst", "1,10", "", 3, now))
+    for vlan, mac, port in (("10", "0200.5e00.0140", "GigabitEthernet1/0/5"), ("10", "0200.5e00.0120", "GigabitEthernet1/0/3"),
+                            ("1", "0200.5e00.0011", "GigabitEthernet1/0/1")):
+        conn.execute("INSERT INTO mac_table (device_id, vlan, mac, port, last_seen) VALUES (?,?,?,?,?)", (sw1, vlan, mac, port, now))
+    every = ids + [fw] + extra
     for idx, name, ifname, local, peer, status, state, ike, enc, pkts_in, pkts_out in VPN:
         conn.execute(
             "INSERT INTO vpn_tunnels (device_id, name, interface, local_ip, peer_ip, ike_version, ike_state, ipsec_state, "
@@ -272,7 +329,7 @@ def main():
                  ("base-router", TEMPLATE, "Mock lab template", now))
     conn.execute("INSERT INTO template_versions (name, version, body, saved_at) VALUES (?,1,?,?)",
                  ("base-router", TEMPLATE, now))
-    conn.execute("UPDATE devices SET template_name = 'base-router' WHERE id != ?", (fw,))
+    conn.execute("UPDATE devices SET template_name = 'base-router' WHERE id IN ({})".format(",".join("?" * len(ids))), ids)
     for dev_id in ids:
         conn.execute("INSERT INTO template_vars (device_id, key, value) VALUES (?,?,?)",
                      (dev_id, "enable_secret", "CHANGE-ME"))
@@ -312,8 +369,13 @@ def main():
     # of lab-rtr-b fails while the rest are fine.
     for idx, dev_id in enumerate(every):
         tasks = ("version", "interfaces", "lldp", "bgp", "ospf", "routes", "vpn") + (() if dev_id == fw else ("config",))
+        if idx >= 4:   # switch (IOS), SNMP switch, node (through its hub), SNMP host: each platform's own tasks
+            tasks = {4: ("version", "interfaces", "lldp", "vpn", "vlans", "trunks", "stp", "mac"),
+                     6: ("version", "interfaces", "lldp")}.get(idx, ("version", "interfaces"))
         for task in tasks:
-            if idx == 2:
+            if idx == 4 and task == "vpn":
+                state, error, good = "unsupported", "% Invalid input detected: no crypto feature, or not privileged EXEC", now
+            elif idx == 2:
                 state, error, good = "failed", "no answer on SSH (port 22) within 15 s", ts(180)
             elif idx == 1 and task == "config":
                 state, error, good = "failed", "the command for config did not finish in time", ts(240)

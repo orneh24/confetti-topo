@@ -250,13 +250,16 @@ function laneSmooth(offset, length) {
 // bend by the same amount, so their lanes stay side by side. links: [{id, from, to}]; pos: {node id: {x, y}}.
 // Returns {id: extra offset}, signed for the link's own direction. The smallest bend that passes clear is taken, else the
 // one that runs through the fewest nodes (straight when that is no worse).
-var BOW_STEPS = [0, 40, -40, 70, -70, 100, -100], BOW_CLEAR = 24;
-function bowOffsets(links, pos) {
+// along ('x' or 'y', tree layouts): a pair that shares that coordinate is in one row (or column) of the tree. Its straight line
+// would run through the name under the upper node, so it always bends, 70 px or more, off the row.
+var BOW_STEPS = [0, 40, -40, 70, -70, 100, -100], BOW_ROW_STEPS = [70, -70, 100, -100], BOW_CLEAR = 24;
+function bowOffsets(links, pos, along) {
     var done = {}, out = {}, ids = Object.keys(pos);
     links.forEach(function (e) {
         var one = e.from < e.to ? e.from : e.to, other = one === e.from ? e.to : e.from, key = one + '|' + other;
         if (done[key] === undefined) {
-            var a = pos[one], b = pos[other], best = 0, fewest = Infinity;
+            var a = pos[one], b = pos[other], best = 0, fewest = Infinity, steps = BOW_STEPS;
+            if (a && b && along && Math.abs(a[along] - b[along]) < 1) { steps = BOW_ROW_STEPS; }
             if (a && b) {
                 var length = Math.hypot(b.x - a.x, b.y - a.y), reach = BOW_STEPS[BOW_STEPS.length - 2] + BOW_CLEAR;
                 var close = ids.filter(function (id) {
@@ -265,13 +268,13 @@ function bowOffsets(links, pos) {
                         p.y > Math.min(a.y, b.y) - reach && p.y < Math.max(a.y, b.y) + reach;
                 });
                 var samples = Math.max(12, Math.min(60, Math.round(length / 20)));
-                for (var i = 0; i < BOW_STEPS.length && fewest > 0; i++) {
-                    var smooth = laneSmooth(BOW_STEPS[i], length), line = [];
+                for (var i = 0; i < steps.length && fewest > 0; i++) {
+                    var smooth = laneSmooth(steps[i], length), line = [];
                     for (var k = 1; k < samples; k++) { line.push(curvePoint(a, b, smooth, k / samples)); }
                     var hits = close.filter(function (id) {
                         return line.some(function (q) { return Math.hypot(q.x - pos[id].x, q.y - pos[id].y) < BOW_CLEAR; });
                     }).length;
-                    if (hits < fewest) { fewest = hits; best = BOW_STEPS[i]; }
+                    if (hits < fewest) { fewest = hits; best = steps[i]; }
                 }
             }
             done[key] = best;

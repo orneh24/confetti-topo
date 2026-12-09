@@ -3987,6 +3987,11 @@ const small = { nodes: ['r', 'a', 'b', 'a2', 'b1', 'a1', 'b2'].map(node),
 const at = treePositions(small, 'r');
 if (Math.max(at.a1.x, at.a2.x) >= Math.min(at.b1.x, at.b2.x)) { bad.push('a row must follow the nodes above, so a branch stays together'); }
 if (new Set(['a1', 'a2', 'b1', 'b2'].map((i) => at[i].y)).size !== 1) { bad.push('a small map keeps a row on one line'); }
+// left to right: a hop is a column further right, siblings share it, a branch stays together (by y)
+const lr = treePositions(small, 'r', { leftRight: true, gapX: 100, gapY: 260 });
+if (!(lr.r.x < lr.a.x && lr.a.x < lr.a1.x && lr.a.x === lr.b.x && lr.a1.x === lr.b2.x)) { bad.push('left to right: one column per hop, root on the left'); }
+if (Math.max(lr.a1.y, lr.a2.y) >= Math.min(lr.b1.y, lr.b2.y)) { bad.push('left to right: a branch must stay together'); }
+if (new Set(Object.values(lr).map((q) => q.x + ',' + q.y)).size !== 7) { bad.push('left to right: two nodes got one place'); }
 // a big map: forty nodes under one root
 const kids = Array.from({ length: 40 }, (_, i) => 'k' + (100 + i));
 const big = { nodes: ['r'].concat(kids).map(node), edges: kids.map((k) => link('r', k)) };
@@ -4011,6 +4016,14 @@ if (!bows.one) { bad.push('a link through a node must bend round it'); }
 if (bows.two !== -bows.one) { bad.push('the links of a pair must bend by the same amount, to the same side'); }
 if (bows.free !== 0) { bad.push('a link with nothing in the way stays straight'); }
 if (JSON.stringify(pos) !== kept) { bad.push('bending must move no node'); }
+// a tree row (or column, left to right): a link between two nodes of one row always bends off it; elsewhere nothing changes
+const grid = { a: { x: 0, y: 0 }, b: { x: 0, y: 130 }, c: { x: 300, y: 0 } };
+const col = bowOffsets([{ id: 'ab', from: 'a', to: 'b' }], grid, 'x');
+if (!col.ab || Math.abs(col.ab) < 70) { bad.push('a link along a tree column must bend 70 px or more: ' + col.ab); }
+const rowBow = bowOffsets([{ id: 'ac', from: 'a', to: 'c' }], grid, 'y');
+if (!rowBow.ac || Math.abs(rowBow.ac) < 70) { bad.push('a link along a tree row must bend 70 px or more: ' + rowBow.ac); }
+if (bowOffsets([{ id: 'ab', from: 'a', to: 'b' }], grid).ab !== 0) { bad.push('outside a tree layout a clear link stays straight'); }
+if (bowOffsets([{ id: 'ac', from: 'a', to: 'c' }], grid, 'x').ac !== 0) { bad.push('a link across the rows of a tree stays straight when clear'); }
 // By site: whole new sites come as blocks under the map, and a full row of a known site wraps
 const dev = (i, site, x, y) => Object.assign({ id: 'dev:' + i, label: 'd' + i, site: site }, x === undefined ? {} : { x: x, y: y });
 const old = [dev(1, 'lab', 0, 0), dev(2, 'lab', 170, 0)];
@@ -4031,9 +4044,20 @@ if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.st
     need("homeGroups(" in page, "topology.html: Tidy AS areas must put a node with no AS under its AS", p)
     need("if (groups[asn].some(function (id) { return id.indexOf('dev:') === 0; })) { return; }" in page,
          "topology.html: an AS seen only on unknown nodes gets no block of its own", p)
-    need("var bows = bowOffsets(items, pos);" in page and "bows = bowOffsets(all, pos);" in page,
+    need("var bows = bowOffsets(items, pos, bowAlong());" in page and "bows = bowOffsets(all, pos, bowAlong());" in page,
          "topology.html: the links must bend at first draw and again when nodes move", p)
     need("stagger: data.nodes.length > BIG_MAP }, options" in page, "topology.html: only a big map staggers its rows", p)
+    need("bowOffsets(items, pos, bowAlong())" in page and "bowOffsets(all, pos, bowAlong())" in page,
+         "topology.html: both bend passes must know the tree row (bowAlong), so a link along a row bends off it", p)
+    need("if (treeCrowded && !group && e.up !== false && !e.flapping) { hoverOnly = true; }" in page,
+         "topology.html: a crowded tree shows only problem labels until pointed at", p)
+    need("if (isTreeMode() && asNoChoice())" in page and "!(layoutMode === 'site' || (isTreeMode() && devs > BIG_MAP))" in page,
+         "topology.html: AS areas start off in a big tree unless this browser chose", p)
+    need("nodeSite[n.id] = Object.keys(sites)[0];" in page, "topology.html: a subnet dot of one site sits in that site's box", p)
+    need("LAYOUT_MODES.indexOf(linked) >= 0" in page and "url.searchParams.set('layout', layoutMode)" in page,
+         "topology.html: ?layout= must be checked against the known layouts, and a pick must update the address bar", p)
+    need("layoutMode === 'tree-lr' ? { leftRight: true" in page and 'value="tree-lr"' in page,
+         "topology.html: the Layout dropdown must offer a left to right tree and pass it to treePositions", p)
     return p
 
 
@@ -4041,7 +4065,7 @@ if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.st
 def _():
     # Constraint 55.
     page, p = _page_node(("edgeLabel", "linkRank", "linkProblem", "linksByState", "sameEnds", "linkAgain", "cardBusy", "keepClear"), r"""
-var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, focus = null, CARD_CLEAR = 140;
+var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, focus = null, CARD_CLEAR = 140, treeCrowded = false;
 function edgeKey(e) { return [e.from, e.to, e.layer, e.label].join('|'); }
 function focusId() { return focus; }
 const e = (layer, label, more) => Object.assign({ from: 'dev:1', to: 'dev:2', layer: layer, label: label, up: true }, more || {});
@@ -4054,6 +4078,12 @@ if (edgeLabel(ok) !== '') { bad.push('a healthy link of the selected device spea
 if (edgeLabel(down) !== 'down' || edgeLabel(flap) !== 'flap FLAPPING') { bad.push('a problem label stays'); }
 hoveredEdge = edgeKey(ok);
 if (edgeLabel(ok) !== 'ok') { bad.push('pointing at it shows the label'); }
+// a crowded tree: healthy labels wait for the pointer, problems stay, nothing selected
+focus = null; hoveredEdge = null; treeCrowded = true;
+if (edgeLabel(ok) !== '' || edgeLabel(down) !== 'down' || edgeLabel(flap) !== 'flap FLAPPING') { bad.push('a crowded tree shows problem labels only'); }
+hoveredEdge = edgeKey(ok);
+if (edgeLabel(ok) !== 'ok') { bad.push('a crowded tree shows a label when pointed at'); }
+treeCrowded = false; hoveredEdge = edgeKey(ok);
 // the same link after its state changed: another label, so another id
 const before = { from: 'dev:1', to: 'dev:2', layer: 'ipsec', key: 'dev:1|dev:2|ipsec|IPsec down', at: 1 };
 const rawData = { edges: [e('ipsec', 'IPsec up'), e('ipsec', 'IPsec 2 up'), e('bgp', 'x')] };
