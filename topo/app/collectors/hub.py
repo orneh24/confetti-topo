@@ -6,7 +6,7 @@ so the answers are kept for a few seconds and shared by the polls of one tick. R
 no credentials sent, a size cap, every field length-limited text. The hub is the one that imported the node
 (device_sources source='confetti', ref = hub URL); nothing new to configure.
 
-Same contract as ssh.run_tasks: a generator of (task, ok, raw_output, error, parsed) for version, interfaces, lldp.
+Same contract as ssh.run_tasks: a generator of (task, ok, raw_output, error, parsed) for version, interfaces, lldp, routes.
 """
 import ipaddress
 import json
@@ -20,7 +20,7 @@ from .. import db
 from .. import pollerr
 from . import base_url
 
-TASKS = ("version", "interfaces", "lldp")
+TASKS = ("version", "interfaces", "lldp", "routes")
 TIMEOUT_S = 5
 CACHE_S = 20
 STALE_S = 15 * 60        # a node registers every 5 minutes; this is three missed rounds
@@ -135,6 +135,25 @@ def parse_interfaces(ep, lldp_rows):
              "mtu": None}]
 
 
+def parse_routes(ep, lldp_rows):
+    """The node's connected subnet plus its default gateway. None when the hub does not report a gateway at all
+    (an old hub): the task fails and keeps the stored rows. A null gateway is a real answer: no default route."""
+    if "gateway" not in ep:
+        return None
+    iface = parse_interfaces(ep, lldp_rows)[0]
+    base = {"vrf": "default", "kind": "rib", "distance": None, "metric": None, "age": None, "flags": ""}
+    rows = []
+    if iface["network"]:   # the connected row keeps the list non-empty, so a gateway that went away is cleared
+        rows.append(dict(base, prefix=iface["network"], protocol="connected", next_hop="", interface=iface["name"]))
+    try:
+        gw = str(ipaddress.IPv4Address(_text(ep.get("gateway"), 45)))
+    except ValueError:
+        gw = None
+    if gw:
+        rows.append(dict(base, prefix="0.0.0.0/0", protocol="static", next_hop=gw, interface=iface["name"]))
+    return rows
+
+
 def parse_lldp(lldp_rows):
     return [{"local_if": _text(r.get("local_port"), 40) or "eth0",
              "remote_chassis": _text(r.get("chassis_id"), 80) or None,
@@ -178,7 +197,11 @@ def run_tasks(device, creds, tasks=None):
 
     host = _text(ep.get("hostname")).lower()
     mine = [r for r in lldp if isinstance(r, dict) and _text(r.get("node")).lower() == host]
-    answers = {"version": parse_version, "interfaces": lambda e: parse_interfaces(e, mine), "lldp": lambda e: parse_lldp(mine)}
+    answers = {"version": parse_version, "interfaces": lambda e: parse_interfaces(e, mine), "lldp": lambda e: parse_lldp(mine),
+               "routes": lambda e: parse_routes(e, mine)}
     for task in tasks:
         parsed = answers[task](ep)
+        if parsed is None:
+            yield task, False, None, "the hub does not report this node's gateway (update the hub)", None
+            continue
         yield task, True, json.dumps(ep, sort_keys=True)[:2000] if task == "version" else "", None, parsed

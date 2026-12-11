@@ -865,8 +865,8 @@ def _():
             need("commands" not in plat, "%s: an SNMP platform has no CLI commands" % name, p)
             continue
         if plat["transport"] == "hub_api":
-            # A Confetti Traffic node, asked through its hub: three tasks, no device command at all.
-            need(tuple(plat["tasks"]) == ("version", "interfaces", "lldp") and "commands" not in plat, "%s: hub platform is %r" % (name, plat), p)
+            # A Confetti Traffic node, asked through its hub: four tasks, no device command at all.
+            need(tuple(plat["tasks"]) == ("version", "interfaces", "lldp", "routes") and "commands" not in plat, "%s: hub platform is %r" % (name, plat), p)
             continue
         # "vlans" is a switch task of the IOS entry only, and "config" (the running-config backup) too;
         # every platform has the six core tasks.
@@ -1980,7 +1980,7 @@ def _():
     return p
 
 
-@check("R56", "a Confetti Traffic node is managed from its hub, read-only: three tasks parsed from the hub's answers, a silent node or an unreachable hub fails and deletes nothing, GET only, one fetch per round")
+@check("R56", "a Confetti Traffic node is managed from its hub, read-only: four tasks parsed from the hub's answers, a silent node or an unreachable hub fails and deletes nothing, GET only, one fetch per round")
 def _():
     p = []
     m, conn = fresh_db()
@@ -2025,7 +2025,7 @@ def _():
         eps[1]["last_seen"] = "2000-01-01T00:00:00Z"
         hub._cache.clear()
         res = poller.poll_now(a)
-        need(all(r["ok"] for r in res.values()) and set(res) == {"version", "interfaces", "lldp"}, "node-a poll: %r" % res, p)
+        need(all(r["ok"] for r in res.values()) and set(res) == {"version", "interfaces", "lldp", "routes"}, "node-a poll: %r" % res, p)
         need(len(calls) == 2 and all(k.get("allow_redirects") is False and "auth" not in k and "headers" not in k for _, k in calls),
              "expected two plain GETs without redirects or credentials: %r" % calls, p)
         row = conn.execute("SELECT os_version, model, hub_info FROM devices WHERE id = ?", (a,)).fetchone()
@@ -2034,6 +2034,33 @@ def _():
         need(len(ifc) == 1 and ifc[0]["network"] == "192.0.2.0/24" and ifc[0]["prefix_len"] == 24, "interface row: %r" % [dict(r) for r in ifc], p)
         nb = conn.execute("SELECT local_if, remote_sysname, remote_port, remote_mgmt_ip FROM lldp_neighbors WHERE device_id = ?", (a,)).fetchall()
         need(len(nb) == 1 and nb[0]["remote_sysname"] == "lab-sw-a" and nb[0]["remote_port"] == "Gi1/0/7", "lldp row: %r" % [dict(r) for r in nb], p)
+        def routes_of(dev):
+            return [(r["prefix"], r["next_hop"]) for r in conn.execute(
+                "SELECT prefix, next_hop FROM routes WHERE device_id = ? ORDER BY prefix", (dev,))]
+        need(routes_of(a) == [("0.0.0.0/0", "192.0.2.1"), ("192.0.2.0/24", "")], "node-a routes: %r" % routes_of(a), p)
+        # a gateway that goes away (null) removes the default and keeps the connected row; a hub that does not
+        # report one at all (old hub) fails the task and keeps the rows (constraint 14)
+        eps[0]["gateway"] = None
+        hub._cache.clear()
+        conn.execute("UPDATE routes SET last_seen = '2000-01-01 00:00:00'")   # polls in one second share a stamp
+        conn.commit()
+        poller.poll_now(a)
+        need(routes_of(a) == [("192.0.2.0/24", "")], "a null gateway did not remove the default: %r" % routes_of(a), p)
+        eps[0]["gateway"] = "192.0.2.1"
+        hub._cache.clear()
+        conn.execute("UPDATE routes SET last_seen = '2000-01-01 00:00:00'")
+        conn.commit()
+        poller.poll_now(a)
+        del eps[0]["gateway"]
+        hub._cache.clear()
+        conn.execute("UPDATE routes SET last_seen = '2000-01-01 00:00:00'")
+        conn.commit()
+        res_old = poller.poll_now(a)
+        need(not res_old["routes"]["ok"] and "gateway" in res_old["routes"]["error"] and len(routes_of(a)) == 2,
+             "an old hub must fail the routes task and keep the rows: %r %r" % (res_old.get("routes"), routes_of(a)), p)
+        eps[0]["gateway"] = "192.0.2.1"
+        hub._cache.clear()
+        poller.poll_now(a)   # fills the cache again for the silent-node check below
         before = len(calls)
         res_b = poller.poll_now(b)
         need(len(calls) == before and not any(r["ok"] for r in res_b.values()) and "stopped reporting" in res_b["version"]["error"],

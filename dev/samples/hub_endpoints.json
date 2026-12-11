@@ -13,7 +13,8 @@
   "update_msg": "",
   "update_at": null,
   "clock_synced": true,
-  "clock_offset_s": 0.003
+  "clock_offset_s": 0.003,
+  "gateway": "192.0.2.1"
  },
  {
   "hostname": "node-b",

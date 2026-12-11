@@ -97,8 +97,8 @@ PANOS = {
 # SNMP v1/v2c via net-snmp (collectors/snmp.py): version + interfaces only.
 SNMP = {"transport": "snmp", "tasks": ("version", "interfaces")}
 
-# A Confetti Traffic node, asked through its hub (collectors/hub.py): version, interfaces and lldp, nothing sent to the node.
-CONFETTI_NODE = {"transport": "hub_api", "tasks": ("version", "interfaces", "lldp")}
+# A Confetti Traffic node, asked through its hub (collectors/hub.py): version, interfaces, lldp and routes, nothing sent to the node.
+CONFETTI_NODE = {"transport": "hub_api", "tasks": ("version", "interfaces", "lldp", "routes")}
 
 PLATFORMS = {
     "confetti_node": CONFETTI_NODE,

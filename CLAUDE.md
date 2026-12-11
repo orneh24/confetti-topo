@@ -794,9 +794,10 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     the poller asks the hub that imported the node (`device_sources` source `confetti`, ref = its URL), never the node. Per poll one cached read
     (20 s, shared by all nodes of a tick) of `GET /endpoints` and `GET /api/lldp`: GET only, http(s), no redirect, 5 s timeout, 2 MB cap, no credentials
     sent, every field length-limited text. Tasks `version` (build, `devices.hub_info` = clock and update state; never a serial or a hostname),
-    `interfaces` (the one reported address and subnet) and `lldp` (the node's own LLDP report: the switch and port it is plugged into, drawn on
-    the existing LLDP layer). A node the hub no longer lists, or whose `last_seen` is older than 15 minutes, or an unreachable hub, fails all
-    three tasks with a reason (`pollerr`, constraint 38) and deletes nothing (constraint 14); an empty LLDP list is a real answer and clears. A plain
+    `interfaces` (the one reported address and subnet), `lldp` (the node's own LLDP report: the switch and port it is plugged into, drawn on
+    the existing LLDP layer) and `routes` (the connected subnet plus a `0.0.0.0/0` static via the `gateway` the node registered, drawn on the
+    Default layer; a hub that sends no `gateway` key at all fails this task and keeps the rows, a null gateway removes the default). A node the hub no longer lists, or whose `last_seen` is older than 15 minutes, or an unreachable hub, fails all
+    four tasks with a reason (`pollerr`, constraint 38) and deletes nothing (constraint 14); an empty LLDP list is a real answer and clears. A plain
     `role='node'` device on another platform is still never polled. Checked by R56 (and R8, R10, R19).
 
 40. **IPsec tunnels are read with `show` commands that cannot print a key, an answer that is not understood deletes nothing, and the

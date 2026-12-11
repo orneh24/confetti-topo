@@ -371,7 +371,7 @@ def main():
         tasks = ("version", "interfaces", "lldp", "bgp", "ospf", "routes", "vpn") + (() if dev_id == fw else ("config",))
         if idx >= 4:   # switch (IOS), SNMP switch, node (through its hub), SNMP host: each platform's own tasks
             tasks = {4: ("version", "interfaces", "lldp", "vpn", "vlans", "trunks", "stp", "mac"),
-                     6: ("version", "interfaces", "lldp")}.get(idx, ("version", "interfaces"))
+                     6: ("version", "interfaces", "lldp", "routes")}.get(idx, ("version", "interfaces"))
         for task in tasks:
             if idx == 4 and task == "vpn":
                 state, error, good = "unsupported", "% Invalid input detected: no crypto feature, or not privileged EXEC", now
