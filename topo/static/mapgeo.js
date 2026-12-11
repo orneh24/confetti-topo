@@ -1,7 +1,7 @@
 // Geometry of the topology map: the boxes of the AS areas, where a far-off shared unknown node may go, the lanes of
 // parallel links, the places of link labels, the rows of a tree layout, the AS a node with none belongs under, how far
-// a link bends round a node, and whether hiding a layer cuts a device off. No page or network access, so
-// dev/regress.py runs it with node (R62, R63, R69, R71, R72, R74). Only the topology page loads it.
+// a link bends round a node, whether hiding a layer cuts a device off, and keeping a node with no AS out of an AS box in a tree
+// layout. No page or network access, so dev/regress.py runs it with node (R62, R63, R69, R71, R72, R74, R81). Only the topology page loads it.
 
 function unionRect(a, b) {
     return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
@@ -188,6 +188,34 @@ function treeRows(order, depth, parent, name, opt) {
         y += (subs - 1) * opt.subGap + opt.gapY;
     });
     return pos;
+}
+
+// A tree layout with AS areas on (constraint 63): a node with no AS must not sit inside an AS box, or it reads as a member. The
+// boxes are the ones the page draws (asAreas over the nodes that have an AS, which never move). Each node with no AS that
+// meets a box (grown by pad + AS_KEEP_ROOM, room for the title) moves along its own row (opt.vertical: its column, for left
+// to right) to the nearest place clear of every box and every other node, at most opt.max px; one that finds none stays.
+// pos: {id: {x, y}} is changed in place; asOf: {id: AS}; rectOf(p): the node's box. Returns {id: {x, y}} for the nodes moved.
+var AS_KEEP_ROOM = 24, AS_KEEP_STEP = 20;
+function keepOutOfAs(pos, asOf, rectOf, opt) {
+    var o = Object.assign({ pad: 10, vertical: false, max: 1500 }, opt || {});   // a 60-device map needs about 1250
+    var ids = Object.keys(pos).sort(), moved = {};
+    var items = ids.filter(function (id) { return asOf[id] !== undefined; })
+        .map(function (id) { return { id: id, asn: asOf[id], rect: rectOf(pos[id]) }; });
+    var boxes = asAreas(items, 2 * o.pad).map(function (p) { return p.box; });
+    function at(id, d) { return o.vertical ? { x: pos[id].x, y: pos[id].y + d } : { x: pos[id].x + d, y: pos[id].y }; }
+    function inBox(rect) { return boxes.some(function (b) { return rectsMeet(rect, b, o.pad + AS_KEEP_ROOM); }); }
+    function free(id, d) {
+        var rect = rectOf(at(id, d));
+        return !inBox(rect) && !ids.some(function (k) { return k !== id && rectsMeet(rect, rectOf(pos[k]), 0); });
+    }
+    ids.forEach(function (id) {
+        if (asOf[id] !== undefined || !inBox(rectOf(pos[id]))) { return; }
+        for (var d = AS_KEEP_STEP; d <= o.max; d += AS_KEEP_STEP) {
+            var way = free(id, d) ? d : free(id, -d) ? -d : 0;   // the nearer side wins; a tie goes right (down)
+            if (way) { pos[id] = at(id, way); moved[id] = pos[id]; return; }
+        }
+    });
+    return moved;
 }
 
 // Free ("Tidy AS areas"): which AS block a node with no AS belongs under. ids: those nodes; asOf: {id: AS}; siteOf(id).
@@ -405,6 +433,6 @@ if (typeof module !== 'undefined') {
     module.exports = { spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
                        curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
-                       treeRows: treeRows, homeGroups: homeGroups,
+                       treeRows: treeRows, keepOutOfAs: keepOutOfAs, homeGroups: homeGroups,
                        bowOffsets: bowOffsets, cutOffWithout: cutOffWithout };
 }

@@ -4639,6 +4639,67 @@ console.log(JSON.stringify(bad));
     return p
 
 
+@check("R81", "a tree layout with AS areas on keeps nodes with no AS out of an AS box: only along their row (column), nothing else moves, no overlap, a second run changes nothing")
+def _():
+    # Constraint 63.
+    page, p = _page_node(("asRect",), r"""
+const AS_PAD = 10;
+const keep = geo.keepOutOfAs, areas = geo.asAreas, meet = geo.rectsMeet;
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const rects = (pos) => Object.keys(pos).map((id) => [id, asRect(pos[id])]);
+// three routers of AS 1 (one above, two below); a node between the two below and one beside the top router sit inside the box,
+// one far under it and another AS are clear
+const base = { r1: { x: 0, y: 0 }, r2: { x: -170, y: 160 }, r3: { x: 170, y: 160 }, fw: { x: 0, y: 160 }, x: { x: 170, y: 0 },
+               sw: { x: 0, y: 420 }, o: { x: 900, y: 0 } };
+const asOf = { r1: 1, r2: 1, r3: 1, o: 2 };
+function check(vertical) {
+  const tag = vertical ? 'column: ' : 'row: ';
+  const pos = vertical ? Object.fromEntries(Object.entries(base).map(([k, q]) => [k, { x: q.y, y: q.x }])) : clone(base);
+  const before = clone(pos);
+  const moved = keep(pos, asOf, asRect, { pad: AS_PAD, vertical: vertical });
+  const members = Object.keys(asOf);
+  if (members.some((id) => pos[id].x !== before[id].x || pos[id].y !== before[id].y)) bad.push(tag + 'a node with an AS moved');
+  if (Object.keys(moved).sort().join() !== 'fw,x') bad.push(tag + 'only the nodes inside the box move: ' + Object.keys(moved));
+  if (pos.sw.x !== before.sw.x || pos.sw.y !== before.sw.y) bad.push(tag + 'a clear node moved');
+  ['fw', 'x'].forEach((id) => {
+    if (vertical ? pos[id].x !== before[id].x : pos[id].y !== before[id].y) bad.push(tag + id + ' left its ' + (vertical ? 'column' : 'row'));
+  });
+  const items = members.map((id) => ({ id: id, asn: asOf[id], rect: asRect(pos[id]) }));
+  const boxes = areas(items, 2 * AS_PAD).map((a) => a.box);
+  Object.keys(pos).filter((id) => !(id in asOf)).forEach((id) => {
+    if (boxes.some((b) => meet(asRect(pos[id]), b, AS_PAD))) bad.push(tag + id + ' is still in an AS box');
+  });
+  const all = rects(pos);
+  all.forEach(([a, ra], i) => all.slice(i + 1).forEach(([b, rb]) => { if (meet(ra, rb, 0)) bad.push(tag + a + ' and ' + b + ' overlap'); }));
+  if (Object.keys(keep(pos, asOf, asRect, { pad: AS_PAD, vertical: vertical })).length) bad.push(tag + 'a second run moved nodes');
+}
+check(false);
+check(true);
+// no node has an AS: nothing is moved
+const none = clone(base);
+if (Object.keys(keep(none, {}, asRect, { pad: AS_PAD })).length || JSON.stringify(none) !== JSON.stringify(base)) bad.push('no AS: nothing may move');
+// one AS around everything: a node that cannot get clear within the cap stays where it is
+const huge = { a: { x: -1500, y: 0 }, b: { x: 1500, y: 0 }, mid: { x: 0, y: 0 } };
+if (Object.keys(keep(huge, { a: 1, b: 1 }, asRect, { pad: AS_PAD, max: 700 })).length || huge.mid.x !== 0) bad.push('a node with no free place within the cap must stay');
+// a node on the middle of the box goes to the nearer side, a tie to the right
+const mid = { l: { x: -300, y: 0 }, r: { x: 300, y: 0 }, c: { x: 0, y: 0 } };
+keep(mid, { l: 1, r: 1 }, asRect, { pad: AS_PAD });
+if (mid.c.x <= 300) bad.push('a node in the middle must leave the box, to the right on a tie: ' + mid.c.x);
+""", "r81.js", ("keepOutOfAs", "asAreas", "rectsMeet"))
+    load = re.search(r"^function load\(\).*?^}\n", page, re.M | re.S)
+    toggle = re.search(r"^function toggleAsAreas\(.*?^}\n", page, re.M | re.S)
+    live = lambda text: re.sub(r"//[^\n]*", "", text)   # a line commented out is not a call
+    need(len(re.findall(r"\bkeepOutOfAs\(", live(page))) == 1, "topology.html: keepOutOfAs must be called once, for a tree layout (not By site or Free)", p)
+    body = live(load.group(0)) if load else ""
+    need("if (tree && asAreasOn()) {" in body and "keepOutOfAs(tree, asOf, asRect," in body
+         and body.index("keepOutOfAs(") < body.index("data.nodes = data.nodes.map(function (n) { return Object.assign({}, n, tree[n.id]); });"),
+         "topology.html: load() must move the nodes out of the AS boxes in the tree places, and only with AS areas on", p)
+    need(bool(toggle) and "if (treeOn) { load(); return; }" in live(toggle.group(0)), "topology.html: toggling AS areas in a tree layout must lay it out again", p)
+    need("(asAreasOn() ? 'as' : '')" in (re.search(r"^function treeKey\(.*?^}\n", page, re.M | re.S) or [""])[0],
+         "topology.html: treeKey must hold the AS areas state, or the toggle keeps the old places", p)
+    return p
+
+
 # ============================================================ live tier (a real server)
 
 

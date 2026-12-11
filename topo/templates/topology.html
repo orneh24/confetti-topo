@@ -1558,7 +1558,8 @@ function treeRoot(data) {
 }
 
 function treeKey(data, root) {
-    return root + '#' + data.nodes.map(function (n) { return n.id; }).sort().join(',') + '#' +
+    // AS areas on or off is part of the shape: it decides whether nodes are kept out of the boxes (constraint 63).
+    return root + '#' + (asAreasOn() ? 'as' : '') + '#' + data.nodes.map(function (n) { return n.id; }).sort().join(',') + '#' +
         data.edges.map(edgeKey).sort().join(',');
 }
 
@@ -1893,6 +1894,12 @@ function load() {
         var root = treeRoot(data);
         var tree = root ? treePositions(data, root, layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260, subGap: lrSubGap(data) } : null) : null;
         var treeChanged = false;
+        if (tree && asAreasOn()) {
+            // Constraint 63: a node with no AS is moved out of an AS box along its row (column), so it does not read as a member.
+            var asOf = {};
+            data.nodes.forEach(function (n) { if (n.asn !== null && n.asn !== undefined) { asOf[n.id] = n.asn; } });
+            keepOutOfAs(tree, asOf, asRect, { pad: AS_PAD, vertical: layoutMode === 'tree-lr' });
+        }
         if (tree) {
             var tkey = treeKey(data, root);
             treeChanged = tkey !== lastTreeKey;
@@ -2376,6 +2383,7 @@ function asAreasOn() {
 function toggleAsAreas(btn) {
     setLayerButton(btn, btn.className !== 'active');
     try { localStorage.setItem(AS_AREAS_KEY, btn.className === 'active' ? '1' : '0'); } catch (e) { /* not remembered */ }
+    if (treeOn) { load(); return; }   // a tree layout keeps nodes out of the boxes only while they are drawn (constraint 63)
     if (network) { network.redraw(); }
 }
 
