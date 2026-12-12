@@ -184,7 +184,7 @@ with an address in the same subnet (orange): two devices get one line, three or 
 a port reported not up draws the line red and dashed. Constraint 23.
 The **Layout** dropdown (first in the Look group; Hierarchical is the default, Free is last; Hierarchical / Hierarchical (left to right) / By site / Free, `confetti-topo-layout-mode` `free|tree|tree-lr|site`, per browser) lays the map out as the focus tree does
 (`treePositions`), from the Focus device if one is set, else from the shown device with the most links (`autoRoot`); places are
-never saved (`treeOn`). Left to right (`tree-lr`) is the same tree turned on its side (`treePositions` option `leftRight`: one column per hop, the root on the left; Focus follows the picked direction). With **AS areas** on, a node with no AS that would lie inside an AS box is moved out of it along its row (column), `keepOutOfAs`, constraint 63. **By site** (`site`) is different: `sitePositions` puts each site (nodes carry `site`: `devices.site`, or when that is empty
+never saved (`treeOn`). Left to right (`tree-lr`) is the same tree turned on its side (`treePositions` option `leftRight`: one column per hop, the root on the left; Focus follows the picked direction). With **AS areas** on, a node with no AS that would lie inside an AS box is moved out of it along its row (column), and neighbouring AS boxes of one row are pushed apart (`keepOutOfAs`, `separateAsBoxes`, constraint 63). **By site** (`site`) is different: `sitePositions` puts each site (nodes carry `site`: `devices.site`, or when that is empty
 `AS <n>` from the device's BGP AS, so different AS are different sites; worked out in `topology.build`, never stored, and a
 device that has saved places moves into a new group only on Re-arrange or when By site is picked again) in its own block, laid out
 with `treePositions` from the site's `autoRoot`, blocks packed in rows; the places ARE saved and can be dragged, a new device goes
@@ -927,9 +927,11 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     from Classic), Retro 95 and Terminal: Standard shows the base look, Retro 95 and Terminal win per browser. `theme.js`
     `applyLayout` maps `classic` (and an old saved `modern`) to the base, `layoutKey()` maps Modern back to `classic`, so
     `modern` is never saved as a browser choice or shuffled. Checked by R80 (and R65 for Shuffle).
-63. **In a tree layout a node with no AS is kept out of an AS box, along its own row.** Hierarchical and left to right, with AS areas
-    on: `keepOutOfAs` (`static/mapgeo.js`, called in `load()` after `treePositions`) takes the boxes `asAreas` draws, which only the
-    nodes that have an AS make and which never move, and moves each node with no AS that meets one (grown by the pad and room for the
+63. **In a tree layout a node with no AS is kept out of an AS box, along its own row, and neighbouring AS boxes of one row do not
+    overlap.** Hierarchical and left to right, with AS areas on, in `load()` after `treePositions`: first `separateAsBoxes`
+    (`static/mapgeo.js`) pushes two boxes of different AS that sit side by side in one row (column) and would overlap apart along that
+    row (only a box whose nodes all lie on one line moves, a box spanning rows never; the nodes of that line from the box on move together, so the row keeps its order),
+    then `keepOutOfAs` takes the boxes `asAreas` draws, which only the nodes that have an AS make and which no longer move, and moves each node with no AS that meets one (grown by the pad and room for the
     title) along its row (its column, left to right) to the nearest clear place, at most 1500 px; one with no free place stays. Nothing else
     moves, the places are never saved (`treeOn`), a second run changes nothing, and toggling AS areas in a tree layout lays it out
     again. Free (Tidy AS areas) and By site are not touched. Checked by R81.
@@ -961,7 +963,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box in a tree layout); the next constraint (64) takes `R82`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); the next constraint (64) takes `R82`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

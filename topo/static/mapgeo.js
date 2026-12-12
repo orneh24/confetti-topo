@@ -1,7 +1,7 @@
 // Geometry of the topology map: the boxes of the AS areas, where a far-off shared unknown node may go, the lanes of
 // parallel links, the places of link labels, the rows of a tree layout, the AS a node with none belongs under, how far
 // a link bends round a node, whether hiding a layer cuts a device off, and keeping a node with no AS out of an AS box in a tree
-// layout. No page or network access, so dev/regress.py runs it with node (R62, R63, R69, R71, R72, R74, R81). Only the topology page loads it.
+// layout (and pushing two neighbouring AS boxes apart). No page or network access, so dev/regress.py runs it with node (R62, R63, R69, R71, R72, R74, R81). Only the topology page loads it.
 
 function unionRect(a, b) {
     return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
@@ -215,6 +215,70 @@ function keepOutOfAs(pos, asOf, rectOf, opt) {
             if (way) { pos[id] = at(id, way); moved[id] = pos[id]; return; }
         }
     });
+    return moved;
+}
+
+// A tree layout with AS areas on (constraint 63), before keepOutOfAs: two AS boxes of different AS that sit side by side and would
+// overlap when drawn (tree rows are closer together than a drawn box is wide) are pushed apart along the row (column, left to
+// right). Only a part whose nodes all lie on one line is moved, the right one to the right, else the left one to the left; a box
+// that spans rows is never pulled about, and two such boxes are left as they are. The nodes of that line from the box on (to the
+// box) all move by the same amount, so the row keeps its order and spacing. Same arguments as keepOutOfAs; returns {id: {x, y}}
+// for the nodes moved; stops after 60 rounds. A push that would put a node with an AS inside a box of another AS is not made.
+var AS_SEP_ROOM = 10;
+function separateAsBoxes(pos, asOf, rectOf, opt) {
+    var o = Object.assign({ pad: 10, vertical: false }, opt || {});
+    var lo = o.vertical ? 'top' : 'left', hi = o.vertical ? 'bottom' : 'right';
+    var clo = o.vertical ? 'left' : 'top', chi = o.vertical ? 'right' : 'bottom', axis = o.vertical ? 'y' : 'x';
+    var ids = Object.keys(pos).sort(), moved = {}, skip = {};
+    function boxesOf() {
+        var items = ids.filter(function (id) { return asOf[id] !== undefined; })
+            .map(function (id) { return { id: id, asn: asOf[id], rect: rectOf(pos[id]) }; });
+        return asAreas(items, 2 * o.pad);
+    }
+    function oneLine(part) {
+        var mid = part.ids.map(function (id) { var r = rectOf(pos[id]); return (r[clo] + r[chi]) / 2; });
+        return mid.every(function (m) { return Math.abs(m - mid[0]) < 1; });
+    }
+    // How many nodes with an AS lie inside a drawn box of another AS: a push that raises it makes the map worse.
+    function inOthers(parts) {
+        var n = 0;
+        parts.forEach(function (p) {
+            ids.forEach(function (id) {
+                if (asOf[id] !== undefined && String(asOf[id]) !== String(p.asn) && rectsMeet(rectOf(pos[id]), p.box, o.pad)) { n++; }
+            });
+        });
+        return n;
+    }
+    for (var round = 0; round < 60; round++) {
+        var parts = boxesOf(), found = null;
+        for (var a = 0; a < parts.length && !found; a++) {
+            for (var b = a + 1; b < parts.length && !found; b++) {
+                var first = parts[a].box[lo] <= parts[b].box[lo] ? parts[a] : parts[b], second = first === parts[a] ? parts[b] : parts[a];
+                var gap = second.box[lo] - first.box[hi], sig = first.ids.join() + '|' + second.ids.join();
+                if (!skip[sig] && String(first.asn) !== String(second.asn) && gap < 2 * o.pad && second.box[lo] > first.box[lo] &&
+                    first.box[clo] < second.box[chi] && second.box[clo] < first.box[chi] && (oneLine(second) || oneLine(first))) {
+                    found = oneLine(second) ? { box: second.box, by: 2 * o.pad + AS_SEP_ROOM - gap, right: true, sig: sig }
+                                            : { box: first.box, by: -(2 * o.pad + AS_SEP_ROOM - gap), right: false, sig: sig };
+                }
+            }
+        }
+        if (!found) { break; }
+        var before = inOthers(parts), undo = {};
+        ids.forEach(function (id) {
+            var r = rectOf(pos[id]);
+            var onWay = found.right ? r[lo] >= found.box[lo] : r[hi] <= found.box[hi];
+            if (onWay && r[clo] < found.box[chi] && found.box[clo] < r[chi]) {
+                undo[id] = pos[id];
+                pos[id] = { x: pos[id].x + (axis === 'x' ? found.by : 0), y: pos[id].y + (axis === 'y' ? found.by : 0) };
+            }
+        });
+        if (inOthers(boxesOf()) > before) {   // it would put a node into another AS's box: leave this pair as it is
+            Object.keys(undo).forEach(function (id) { pos[id] = undo[id]; });
+            skip[found.sig] = true;
+        } else {
+            Object.keys(undo).forEach(function (id) { moved[id] = pos[id]; });
+        }
+    }
     return moved;
 }
 
@@ -433,6 +497,6 @@ if (typeof module !== 'undefined') {
     module.exports = { spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
                        curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
-                       treeRows: treeRows, keepOutOfAs: keepOutOfAs, homeGroups: homeGroups,
+                       treeRows: treeRows, separateAsBoxes: separateAsBoxes, keepOutOfAs: keepOutOfAs, homeGroups: homeGroups,
                        bowOffsets: bowOffsets, cutOffWithout: cutOffWithout };
 }

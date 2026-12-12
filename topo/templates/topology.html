@@ -1898,7 +1898,9 @@ function load() {
             // Constraint 63: a node with no AS is moved out of an AS box along its row (column), so it does not read as a member.
             var asOf = {};
             data.nodes.forEach(function (n) { if (n.asn !== null && n.asn !== undefined) { asOf[n.id] = n.asn; } });
-            keepOutOfAs(tree, asOf, asRect, { pad: AS_PAD, vertical: layoutMode === 'tree-lr' });
+            var asOpt = { pad: AS_PAD, vertical: layoutMode === 'tree-lr' };
+            separateAsBoxes(tree, asOf, asRect, asOpt);   // neighbouring AS boxes in one row first: it moves nodes the next call sees
+            keepOutOfAs(tree, asOf, asRect, asOpt);
         }
         if (tree) {
             var tkey = treeKey(data, root);

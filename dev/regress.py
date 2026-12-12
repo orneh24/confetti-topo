@@ -4639,7 +4639,7 @@ console.log(JSON.stringify(bad));
     return p
 
 
-@check("R81", "a tree layout with AS areas on keeps nodes with no AS out of an AS box: only along their row (column), nothing else moves, no overlap, a second run changes nothing")
+@check("R81", "a tree layout with AS areas on keeps nodes with no AS out of an AS box and pushes neighbouring AS boxes of one row apart: only along the row (column), no overlap, a second run changes nothing")
 def _():
     # Constraint 63.
     page, p = _page_node(("asRect",), r"""
@@ -4685,14 +4685,85 @@ if (Object.keys(keep(huge, { a: 1, b: 1 }, asRect, { pad: AS_PAD, max: 700 })).l
 const mid = { l: { x: -300, y: 0 }, r: { x: 300, y: 0 }, c: { x: 0, y: 0 } };
 keep(mid, { l: 1, r: 1 }, asRect, { pad: AS_PAD });
 if (mid.c.x <= 300) bad.push('a node in the middle must leave the box, to the right on a tie: ' + mid.c.x);
-""", "r81.js", ("keepOutOfAs", "asAreas", "rectsMeet"))
+// two single-node AS boxes side by side in a row, 170 apart (a drawn box is 180 wide): they are pushed apart along the row,
+// everything after them in that row moves with them, the row above and the ones before do not
+const sep = geo.separateAsBoxes;
+const row = { a: { x: 0, y: 0 }, b: { x: 170, y: 0 }, tail: { x: 340, y: 0 }, up: { x: 170, y: -160 }, same: { x: 500, y: 0 } };
+const rowAs = { a: 1, b: 2, same: 2 };
+function boxesMeet(pos, as) {
+  const items = Object.keys(as).map((id) => ({ id: id, asn: as[id], rect: asRect(pos[id]) }));
+  const parts = areas(items, 2 * AS_PAD);
+  return parts.some((p, i) => parts.slice(i + 1).some((q) => String(p.asn) !== String(q.asn) && meet(p.box, q.box, 2 * AS_PAD)));
+}
+for (const vertical of [false, true]) {
+  const tag = vertical ? 'column sep: ' : 'row sep: ';
+  // a column is closer than a row: a node is 82 tall, so 85 apart is what a left to right column looks like
+  const pos = vertical ? Object.fromEntries(Object.entries(row).map(([k, q]) => [k, { x: q.y, y: q.x / 2 }])) : clone(row);
+  const before = clone(pos), along = vertical ? 'y' : 'x', across = vertical ? 'x' : 'y';
+  if (!boxesMeet(pos, rowAs)) bad.push(tag + 'the sample must start with overlapping boxes');
+  const done = sep(pos, rowAs, asRect, { pad: AS_PAD, vertical: vertical });
+  if (boxesMeet(pos, rowAs)) bad.push(tag + 'two neighbouring AS boxes still overlap');
+  if (Object.keys(done).sort().join() !== 'b,same,tail') bad.push(tag + 'b and what follows it on its line move: ' + Object.keys(done));
+  if (Object.keys(pos).some((k) => pos[k][across] !== before[k][across])) bad.push(tag + 'a node left its row');
+  if (pos.a[along] !== before.a[along] || pos.up[along] !== before.up[along]) bad.push(tag + 'a node before the pair or in another row moved');
+  if (pos.same[along] - pos.b[along] !== before.same[along] - before.b[along]) bad.push(tag + 'the row after the pair keeps its spacing');
+  if (Object.keys(sep(pos, rowAs, asRect, { pad: AS_PAD, vertical: vertical })).length) bad.push(tag + 'a second run moved nodes');
+}
+// one AS twice in a row, or a box that spans two rows, is left alone
+const same = { a: { x: 0, y: 0 }, b: { x: 170, y: 0 } };
+if (Object.keys(sep(same, { a: 1, b: 1 }, asRect, { pad: AS_PAD })).length) bad.push('boxes of one AS are never pushed apart');
+// a box that spans two rows is never pulled: the one-line neighbour moves, away from it (right of it, or left of it)
+const spanL = { a: { x: 0, y: 0 }, a2: { x: 0, y: 160 }, b: { x: 170, y: 0 } };
+const doneL = sep(spanL, { a: 1, a2: 1, b: 2 }, asRect, { pad: AS_PAD });
+if (Object.keys(doneL).join() !== 'b' || spanL.b.x <= 170 || spanL.a.x !== 0 || spanL.a2.x !== 0) bad.push('a one-line box right of a two-row box moves right alone: ' + JSON.stringify(spanL));
+const spanR = { a: { x: 0, y: 0 }, b: { x: 170, y: 0 }, b2: { x: 170, y: 160 } };
+const doneR = sep(spanR, { a: 1, b: 2, b2: 2 }, asRect, { pad: AS_PAD });
+if (Object.keys(doneR).join() !== 'a' || spanR.a.x >= 0 || spanR.b.x !== 170 || spanR.b2.x !== 170) bad.push('a one-line box left of a two-row box moves left alone: ' + JSON.stringify(spanR));
+const both2 = { a: { x: 0, y: 0 }, a2: { x: 0, y: 160 }, b: { x: 170, y: 0 }, b2: { x: 170, y: 160 } };
+if (Object.keys(sep(both2, { a: 1, a2: 1, b: 2, b2: 2 }, asRect, { pad: AS_PAD })).length) bad.push('two boxes that both span rows are left alone');
+if (Object.keys(sep(clone(row), {}, asRect, { pad: AS_PAD })).length) bad.push('no AS: nothing may move');
+// random tree-like maps: a push never puts more nodes with an AS into another AS's box, never leaves the row, and a second run is quiet
+let seed = 7;
+const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+const inOthers = (pos, as) => {
+  const items = Object.keys(as).map((id) => ({ id: id, asn: as[id], rect: asRect(pos[id]) }));
+  let n = 0;
+  areas(items, 2 * AS_PAD).forEach((part) => items.forEach((it) => { if (String(it.asn) !== String(part.asn) && meet(it.rect, part.box, AS_PAD)) n++; }));
+  return n;
+};
+// found on a real 83-device map: pushing the right box apart would carry a node of AS 65103 into the box of AS 65104,
+// so the pair is left as it is (the guard in separateAsBoxes)
+const tight = { a: { x: 467.5, y: 760 }, b: { x: 425, y: 650 }, c: { x: 595, y: 650 }, d: { x: 637.5, y: 760 }, e: { x: 807.5, y: 760 }, f: { x: 935, y: 650 } };
+const tightAs = { a: 3, b: 3, c: 4, d: 4, e: 4, f: 4 };
+const tightWas = inOthers(tight, tightAs);
+sep(tight, tightAs, asRect, { pad: AS_PAD });
+if (inOthers(tight, tightAs) > tightWas) bad.push('a push put a node of one AS into the box of another');
+for (let t = 0; t < 150 && bad.length < 5; t++) {
+  const pos = {}, as = {}, count = 6 + rnd(8), used = new Set();
+  for (let i = 0; i < count; i++) {
+    let x, y;
+    do { x = (rnd(9) - 4) * 170 + (rnd(2) ? 85 : 0); y = rnd(3) * 160; } while (used.has(x + ',' + y));
+    used.add(x + ',' + y);
+    pos['n' + i] = { x: x, y: y };
+    if (rnd(4)) as['n' + i] = 1 + rnd(3);
+  }
+  const start = clone(pos), vertical = t % 2 === 1;
+  if (vertical) Object.keys(pos).forEach((k) => { pos[k] = { x: start[k].y, y: start[k].x / 2 }; });
+  const orig = clone(pos), was = inOthers(pos, as);
+  sep(pos, as, asRect, { pad: AS_PAD, vertical: vertical });
+  if (inOthers(pos, as) > was) bad.push('trial ' + t + ': a push put more nodes into another AS box');
+  if (Object.keys(pos).some((k) => pos[k][vertical ? 'x' : 'y'] !== orig[k][vertical ? 'x' : 'y'])) bad.push('trial ' + t + ': a node left its row');
+  if (Object.keys(sep(pos, as, asRect, { pad: AS_PAD, vertical: vertical })).length) bad.push('trial ' + t + ': a second run moved nodes');
+}
+""", "r81.js", ("keepOutOfAs", "asAreas", "rectsMeet", "separateAsBoxes"))
     load = re.search(r"^function load\(\).*?^}\n", page, re.M | re.S)
     toggle = re.search(r"^function toggleAsAreas\(.*?^}\n", page, re.M | re.S)
     live = lambda text: re.sub(r"//[^\n]*", "", text)   # a line commented out is not a call
-    need(len(re.findall(r"\bkeepOutOfAs\(", live(page))) == 1, "topology.html: keepOutOfAs must be called once, for a tree layout (not By site or Free)", p)
+    need(len(re.findall(r"\bkeepOutOfAs\(", live(page))) == 1 and len(re.findall(r"\bseparateAsBoxes\(", live(page))) == 1,
+         "topology.html: keepOutOfAs and separateAsBoxes must each be called once, for a tree layout (not By site or Free)", p)
     body = live(load.group(0)) if load else ""
-    need("if (tree && asAreasOn()) {" in body and "keepOutOfAs(tree, asOf, asRect," in body
-         and body.index("keepOutOfAs(") < body.index("data.nodes = data.nodes.map(function (n) { return Object.assign({}, n, tree[n.id]); });"),
+    need("if (tree && asAreasOn()) {" in body and "separateAsBoxes(tree, asOf, asRect, asOpt);" in body and "keepOutOfAs(tree, asOf, asRect, asOpt);" in body
+         and body.index("separateAsBoxes(") < body.index("keepOutOfAs(") < body.index("data.nodes = data.nodes.map(function (n) { return Object.assign({}, n, tree[n.id]); });"),
          "topology.html: load() must move the nodes out of the AS boxes in the tree places, and only with AS areas on", p)
     need(bool(toggle) and "if (treeOn) { load(); return; }" in live(toggle.group(0)), "topology.html: toggling AS areas in a tree layout must lay it out again", p)
     need("(asAreasOn() ? 'as' : '')" in (re.search(r"^function treeKey\(.*?^}\n", page, re.M | re.S) or [""])[0],
