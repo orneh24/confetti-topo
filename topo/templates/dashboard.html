@@ -95,6 +95,7 @@ table.compact td.wrap { white-space: normal; overflow-wrap: anywhere; }
     <div class="section wide" data-box="activity">
         <div class="section-header"><span>Activity, last 24 h <span id="act-count"></span></span></div>
         <div class="section-body">
+            <div class="hint" id="act-limit" hidden></div>
             <div class="act-bars" id="act-bars" role="group" aria-label="Change events per hour for the last 24 hours. A bar opens that hour in Recent changes."></div>
             <div class="act-axis"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>
             <div class="act-key"><b class="s-info" style="background:var(--cyan)"></b>info<b style="background:var(--yellow)"></b>warning<b style="background:var(--red)"></b>critical</div>
@@ -795,7 +796,11 @@ function loadEvents() {
 
 // Events per hour for the last 24 hours, newest bar on the right. Bar height is relative to the busiest hour.
 function loadActivity() {
-    return getJson('/api/events?hours=24&limit=1000').then(function (list) {
+    var limit;
+    return getJson('/api/settings/events-limit').then(function (s) {
+        limit = s.limit;
+        return getJson('/api/events?hours=24&limit=' + limit);
+    }).then(function (list) {
         var now = Date.now(), buckets = [];
         for (var i = 0; i < 24; i++) { buckets.push({ info: 0, warning: 0, critical: 0 }); }
         list.forEach(function (e) {
@@ -818,7 +823,17 @@ function loadActivity() {
             html += total ? '</a>' : '</div>';
         });
         document.getElementById('act-bars').innerHTML = html;
-        document.getElementById('act-count').textContent = '(' + list.length + ' events)';
+        // The server sends at most `limit` events: say so, or the older hours look quiet when they are only cut off.
+        var cut = list.length >= limit;
+        var oldest = cut ? new Date(Math.min.apply(null, list.map(function (e) { return new Date(e.at).getTime(); }))) : null;
+        document.getElementById('act-count').textContent = cut
+            ? '(latest ' + list.length + ' events, from ' + oldest.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ')'
+            : '(' + list.length + ' events)';
+        var note = document.getElementById('act-limit');
+        note.hidden = !cut;
+        if (cut) {
+            note.innerHTML = 'Only the newest ' + Number(limit) + ' events are counted, so the older hours are cut off. Raise the limit on <a href="/settings">Settings</a>.';
+        }
     });
 }
 

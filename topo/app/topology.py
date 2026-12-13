@@ -297,7 +297,8 @@ def build(conn, layer=None):
             remote, how = resolve_lldp(ctx, r["device_id"], r["remote_device_id"], r["remote_mgmt_ip"],
                                        r["remote_chassis"], r["remote_sysname"])
             if remote:
-                link = frozenset([(r["device_id"], r["local_if"]), (remote, r["remote_port"])])
+                far_port = port_text(r["remote_port"], r["remote_port_descr"])   # a Linux MAC port id counts as its port name
+                link = frozenset([(r["device_id"], r["local_if"]), (remote, far_port)])
                 if link in seen:
                     seen[link]["details"].append(_lldp_report(r, names, how, port_state(r["device_id"], r["local_if"])))   # the other end's view of the same cable
                     if port_down(r["device_id"], r["local_if"]):

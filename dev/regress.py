@@ -547,6 +547,10 @@ def _():
     _put_lldp(conn, b, "Gi2", "a", "Gi1", remote_id=a)                     # the same cable from the other end
     _put_lldp(conn, a, "Gi4", "b", "GigabitEthernet4", remote_id=b)
     _put_lldp(conn, b, "Gi4", "a", "GigabitEthernet4", remote_id=a)        # spelled differently: both stay
+    # One cable to a Linux host: the router gets its port id as a MAC (described eth0), Linux itself calls it eth0.
+    _put_lldp(conn, a, "Gi9", "b", "0200.0000.0009", remote_id=b)
+    conn.execute("UPDATE lldp_neighbors SET remote_port_descr = 'eth0' WHERE remote_port = '0200.0000.0009'")
+    _put_lldp(conn, b, "eth0", "a", "Gi9", remote_id=a)
     _put_lldp(conn, a, "Gi5", "sw9", "Gi0/1")                              # unknown, has a name
     _put_lldp(conn, a, "Gi6", None, "Gi0/2", chassis="aabb.ccdd.eeff")     # unknown, only a chassis id
     _put_lldp(conn, a, "Gi7", "sw9", "Gi0/3")                              # a second cable to the same ghost
@@ -554,6 +558,7 @@ def _():
     g = topology.build(conn)
     lldp = [e for e in g["edges"] if e["layer"] == "lldp"]
     need(len([e for e in lldp if e["label"] == "Gi1 - Gi2" or e["label"] == "Gi2 - Gi1"]) == 1, "the Gi1/Gi2 cable is not drawn exactly once", p)
+    need(len([e for e in lldp if "Gi9" in e["label"]]) == 1, "a MAC port id and the port name it describes are one cable", p)
     need(len([e for e in lldp if "4" in e["label"] and "Gi5" not in e["label"]]) == 2, "differently spelled ports must keep both edges (a duplicate line beats a hidden link)", p)
     g = topology.build(conn)
     ghosts = {n["id"]: n for n in g["nodes"] if n["ghost"]}
@@ -3432,8 +3437,9 @@ def _mapgeo(script):
 def _():
     p = []
     page = read("topo/templates/topology.html")
-    need('src="/static/mapgeo.js"' in page and "asAreas(items, 2 * AS_PAD)" in page and "drawnAsAreas()" in page,
+    need('src="/static/mapgeo.js"' in page and "asAreas(items, 2 * AS_PAD, others)" in page and "drawnAsAreas()" in page,
          "topology.html must draw the AS areas from asAreas in static/mapgeo.js", p)
+    need("others.push(asRect(pos[id]))" in page, "the AS areas must be told where the nodes with no AS are", p)
     p += _mapgeo(r"""
 const at = (id, asn, x, y) => ({ id: id, asn: asn, rect: { left: x - 55, right: x + 55, top: y - 32, bottom: y + 50 } });
 const check = (name, items, wanted) => {
@@ -3470,6 +3476,11 @@ const near = check('near miss', [at('d1', 65000, -340, -40), at('d2', 65000, 340
   at('u7', 64501, 469, -23), at('u8', 64501, 31, 396)], 3);
 need(near.filter((q) => String(q.asn) === '64501').length === 2 && near.some((q) => q.ids.length === 3), 'near miss: ' + near.map((q) => q.asn + ':' + q.ids.join('+')));
 need(g.asAreas([], 20).length === 0, 'an empty map');
+// a node with no AS between two nodes of one AS: the box is split round it, and it gets no box of its own
+const plain = at('x', 0, 500, 0).rect, pair = [at('a', 1, 0, 0), at('b', 1, 1000, 0)];
+const round = g.asAreas(pair, 20, [plain]);
+need(round.length === 2 && round.every((q) => String(q.asn) === '1' && !g.rectsMeet(q.box, plain, 0)), 'an AS box covers a node with no AS: ' + round.map((q) => q.ids.join()));
+need(g.asAreas(pair, 20, [at('y', 0, 500, 900).rect]).length === 1, 'a node with no AS far away split the box');
 """)
     return p
 
@@ -3478,8 +3489,9 @@ need(g.asAreas([], 20).length === 0, 'an empty map');
 def _():
     p = []
     page = read("topo/templates/topology.html")
-    need("sharedOutliers(edges, pos, box)" in page and "sharedCandidates(g.owners, pos, box)" in page
+    need("sharedOutliers(edges, pos, box, inSite)" in page and "sharedCandidates(g.owners, pos, box)" in page
          and "var box = deviceBox(pos, UNKNOWN_OUT);" in page, "tuckUnknown must use mapgeo.js for shared unknown nodes", p)
+    need("layoutMode === 'site' ? siteRects(pos)" in page, "By site must keep unknown nodes out of the site boxes", p)
     p += _mapgeo(r"""
 const pos = { 'dev:1': { x: 0, y: 0 }, 'dev:2': { x: 800, y: 0 }, 'dev:3': { x: 400, y: 200 },
   'ghost:far': { x: 400, y: 900 }, 'ghost:near': { x: 400, y: 440 }, 'ghost:one': { x: 400, y: 1500 },
@@ -3497,6 +3509,11 @@ need(places[0].far === 0 && places[0].x === 400 && places[0].y === 0, 'the rings
 places.forEach((c) => { const moved = Object.assign({}, pos, { 'ghost:far': c });
   if (g.sharedOutliers(edges, moved, g.deviceBox(moved, 250)).length) { need(false, 'a moved node would move again'); } });
 need(g.deviceBox({ 'ghost:far': { x: 1, y: 1 } }, 250) === null && g.sharedOutliers(edges, pos, null).length === 0, 'no device: nothing moves');
+// By site: a node inside the box of devices moves too when its place is refused (a site box), and only then
+const all = () => true, none = () => false;
+const wide = { left: -1e6, right: 1e6, top: -1e6, bottom: 1e6 };
+need(g.sharedOutliers(edges, pos, wide, none).length === 0, 'a node in an allowed place inside the box moved');
+need(g.sharedOutliers(edges, pos, wide, all).length > 0, 'a node in a refused place inside the box did not move');
 """)
     return p
 

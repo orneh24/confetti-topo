@@ -451,6 +451,8 @@ button.primary:hover { color: var(--bg); filter: brightness(1.15); }
     padding-bottom: 36px; /* room for the taskbar */
 }
 :root[data-layout="retro95"] .header::before { display: none; }
+/* An empty message straight on the teal desktop is unreadable: give it a grey panel. */
+:root[data-layout="retro95"] .container > .empty { background: #c0c0c0; color: #000; border: 1px solid; border-color: #dfdfdf #000 #000 #dfdfdf; }
 :root[data-layout="retro95"] .header {
     background: #c0c0c0;
     background-image: none;
@@ -818,6 +820,14 @@ button.primary:hover { color: var(--bg); filter: brightness(1.15); }
 :root[data-layout="msdos"]:not([data-variant="green"]) .btn-small,
 :root[data-layout="msdos"]:not([data-variant="green"]) .btn-nav,
 :root[data-layout="msdos"]:not([data-variant="green"]) .btn-nav-current { background: #AAAAAA; color: #000000; border: 0; text-transform: none; box-shadow: 4px 4px 0 #000000; }
+:root[data-layout="msdos"]:not([data-variant="green"]) .chip-btn .n,
+:root[data-layout="msdos"]:not([data-variant="green"]) .status-strip button.chip .k { color: #000000; }
+:root[data-layout="msdos"]:not([data-variant="green"]) .chip-btn.on,
+:root[data-layout="msdos"]:not([data-variant="green"]) .chip-btn.on .n,
+:root[data-layout="msdos"]:not([data-variant="green"]) .status-strip button.chip.on,
+:root[data-layout="msdos"]:not([data-variant="green"]) .status-strip button.chip.on .k { color: #0000AA; }
+:root[data-layout="msdos"]:not([data-variant="green"]) .status-strip .chip .pill.idle,
+:root[data-layout="msdos"]:not([data-variant="green"]) .chip-btn .pill.idle { background: #000000; color: #FFFFFF; }
 :root[data-layout="msdos"]:not([data-variant="green"]) button:hover,
 :root[data-layout="msdos"]:not([data-variant="green"]) .btn-small:hover,
 :root[data-layout="msdos"]:not([data-variant="green"]) .btn-nav:hover,
@@ -873,6 +883,8 @@ button.primary:hover { color: var(--bg); filter: brightness(1.15); }
 /* The row cursor: a solid yellow bar with a pointer, so it reads without colour. */
 :root[data-layout="msdos"] tr.kbd-cursor > td { background: var(--dos-cursor); color: var(--dos-ink); }
 :root[data-layout="msdos"] tr.kbd-cursor > td a { color: var(--dos-ink); }
+:root[data-layout="msdos"] tr.kbd-cursor .pill.idle,
+:root[data-layout="msdos"] tr.kbd-cursor .pill.node { background: transparent; color: var(--dos-ink); text-shadow: none; }
 :root[data-layout="msdos"] tr.kbd-cursor > td:first-child::before { content: "\25BA "; }
 :root[data-layout="msdos"] :focus-visible { outline: 2px solid var(--dos-focus); outline-offset: 1px; }
 @media (max-width: 700px) {

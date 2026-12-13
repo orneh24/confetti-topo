@@ -477,10 +477,10 @@ def api_get_device(device_id):
                      "last_ok_at": db.iso(t["last_ok_at"]) if t["last_ok_at"] else None}
                     for t in conn.execute("SELECT * FROM task_status WHERE device_id = ? ORDER BY rowid", (device_id,))]
     out["failed_tasks"] = [t["task"] for t in out["tasks"] if t["state"] == "failed"]   # the map's node card
-    out["aliases"] = [dict(a) for a in conn.execute(
+    out["aliases"] = [dict(a, first_seen=db.iso(a["first_seen"])) for a in conn.execute(
         "SELECT kind, value, first_seen FROM device_aliases WHERE device_id = ? ORDER BY kind", (device_id,)
     ).fetchall()]
-    out["sources"] = [dict(s) for s in conn.execute(
+    out["sources"] = [dict(s, first_seen=db.iso(s["first_seen"]), last_seen=db.iso(s["last_seen"])) for s in conn.execute(
         "SELECT source, ref, first_seen, last_seen FROM device_sources WHERE device_id = ? ORDER BY source",
         (device_id,),
     ).fetchall()]

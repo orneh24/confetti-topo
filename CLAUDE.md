@@ -132,7 +132,7 @@ Established first — a simple rule, wrong only when the two ends list them in a
 The page keeps the map still and readable: physics places only nodes with no saved place, then stops.
 Places are stored in `node_positions` (`PUT`/`DELETE /api/topology/positions`, the same map for every viewer;
 `GET /api/topology` returns `x`/`y` per node and a `positions` dict). An unknown node (or "N unknown" node) whose links all go to one known device is kept close to it and out of the way: `tuckUnknown` in topology.html puts one that is more than `UNKNOWN_NEAR` (400 px) away, or that touches a link or another node, or whose own AS area would meet the area of another AS (an unknown BGP peer has the AS it reports), on a ring around that device at the angle and distance with the most free room, after the layout settles and on load, and saves the new places. Devices and links never move for it: the real map has precedence over unknown nodes (a drag that is near and clear stays). An unknown node seen by **several** devices moves only when it lies more than `UNKNOWN_OUT` (250 px)
-outside the box around the known devices, to the freest place inside that box near the devices that see it (`sharedOutliers` /
+outside the box around the known devices, or (By site) is inside a site box, to the freest place inside that box near the devices that see it (in By site a one-device unknown node in another site's box is moved too) (`sharedOutliers` /
 `sharedCandidates` in `static/mapgeo.js`, constraint 45). Unknown nodes whose links all go to one
 known device are drawn as one "N unknown" node (`group:dev:<id>`, made up by the page, so only `positions`
 knows it); double-click expands it. An LLDP link shows its port names only on hover or when selected, and so does a
@@ -317,13 +317,13 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   loaded; not the BGP flap rule of constraint 22, so a peer cycling Idle/Active counts here). The rule is set on Settings ("Flapping on Recent
   changes", `GET|PUT /api/settings/flap-display` `{count 2-100, window_min 1-1440}`, settings keys `flap_display_count` / `_window_min`,
   default 3 within 60). Columns hug their content, Notes takes the rest; a header's right edge drags its width (fixed layout from then on,
-  text cut with "..."), double-click it to reset; kept in `confetti-topo-changes-columns`. A "Hide flapping" checkbox leaves the flapping rows out, and the table header stays on screen while the page scrolls (`table.sticky-head`, also on Syslog). Since 2026-11-23 every table works this way (`static/colresize.js`), and a
+  text cut with "...", the last column keeps at least 140 px and the table then scrolls sideways), double-click it to reset; kept in `confetti-topo-changes-columns`. A "Hide flapping" checkbox leaves the flapping rows out, and the table header stays on screen while the page scrolls (`table.sticky-head`, also on Syslog). Since 2026-11-23 every table works this way (`static/colresize.js`), and a
   right-click on any table offers **Resize (compact)**: each column as narrow as its widest cell (at most 360 px) and the table only as wide as its columns.
 - **Device page default order**: Device, Identifiers, Sources, Poll results, Events, Syslog, sessions, LLDP, VPN, interfaces, routes, drift, config, switch tables, then
   Credentials, Edit. A browser with a saved layout keeps its own until Reset layout.
 - **Device page layout** works like the dashboard (dashgrid.js with `page: 'device'`, one layout for every device page in
   `confetti-topo-device-layout`; every box has a `data-box`, so it also folds): drag, resize, Reset, Auto sort, Lock. The grid has an even
-  number of columns (2 / 4 / 6 by width) so Events and Syslog start half a row each (`.half`). Events, Syslog, LLDP, BGP / OSPF, Interfaces and Routes
+  number of columns (2 / 4 / 6 by width) so Events and Syslog start half a row each (`.half`; Sources also takes two columns where there are four or more; two columns below 1200 px, in Modern below 1400 px). Events, Syslog, LLDP, BGP / OSPF, Interfaces and Routes
   show their first 10 rows (`tbody.capped`, so after a sort too; the rule is in layout.css) with a "Show all (N more)" button (`toggleCap`). The dashboard's Devices and
   Unknown LLDP widgets work the same way. IPAM caps its two tables at 25 (`capped25`).
 - **Big lists (added 2026-11-23)**, all per browser: the **Devices** page has chips (All, Down, Poll failing, Not polled yet, Template drift, one per role, each with a count)
@@ -331,7 +331,7 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   buttons are only in the right-click menu. The **dashboard** Devices widget has "Problems only" (down, poll failing in whole or part, or drifted; on by default above 20 devices, `confetti-topo-dashboard-problems`).
   **Recent changes** (2026-12-01) has a one-line status strip instead of tiles (`static/statusstrip.js`, chips filter the table), every filter in the URL plus **Copy link**,
   a refresh picker (off / 15 s ... 5 min, paused while the pane is open or the tab hidden), an **Occurred (est.)** column (constraint 58), "Fold repeats" (on): every item with 2 or more
-  changes is one row with "N changes" to expand it and a "net unchanged" pill when it ended where it began, a "N rows stand for M changes" note, and a notice when the load limit is hit. The limit is a Settings option ("Recent changes" box, `GET|PUT /api/settings/events-limit`, settings key `events_load_limit`, 500 to 10000, default 1000), also the most `/api/events` ever sends.
+  changes is one row with "N changes" to expand it and a "net unchanged" pill when it ended where it began, a "N rows stand for M changes" note, and a notice when the load limit is hit. The limit is a Settings option ("Recent changes" box, `GET|PUT /api/settings/events-limit`, settings key `events_load_limit`, 500 to 10000, default 1000), also the most `/api/events` ever sends (the dashboard's activity chart counts at most that many and says when older hours are cut off).
   Subject and Notes show at most two lines (the full text on hover and in the details pane). States are pills from `static/pills.js` (`statePill`) on every page; the Rainbow theme colours a table header by its column group (`th[data-grp]`). Syslog has a severity strip.
   The Devices page keeps its own filter chips and has a **Flapping sessions** chip (`/api/devices` gives `flapping`, the count of the device's flapping BGP sessions) and a "flapping" pill in its Poll column. Before 2026-12-01 the changes of one flapping item were one row only when flapping. **Syslog** has 7 and 14 day
   windows, a count per severity and "Load older messages" (the server answers 2000 rows at most; the 15 s refresh waits while older rows are shown). Backups and the Settings
@@ -379,7 +379,7 @@ with what is gone added back. A link is `added`, `gone`, `changed` (up/down, lab
 ends and protocol, because their label holds the state (`matchEdges`). A device is `changed` when its ping state or **any of its links**
 changed. Only shown layers count. Changed items are green / red / orange (`--orange`) with a `+` / `−` / `~` mark; unchanged ones are faded,
 their links grey. Three per-browser toggles (`confetti-topo-cmp-group`, `-cmp-only-dev`, `-cmp-only-edge`): **Group changed / unchanged**
-(changed on top in their places, unchanged packed below, a box around each), **Hide unchanged devices**, **Hide unchanged links** (also
+(changed on top in their places, moved apart where two would overlap; unchanged packed below, a box around each), **Hide unchanged devices**, **Hide unchanged links** (also
 drops unchanged unknown and subnet nodes left without a link). A changed unknown node is never folded into "N unknown"; bundles are off.
 Compare and History exclude each other. While either is on (`readOnlyView`), no node place is saved and Re-arrange does nothing.
 
@@ -694,8 +694,9 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     Storing interface addresses as identity aliases would let a re-addressed interface permanently claim a
     device and turn constraint 1 into false merges.
 13. **Unresolved neighbors are ghost nodes, not dropped; a cable or session both ends report is drawn once
-    (down if either end says down); ghost links and differently-spelled ports are never de-duplicated.** A duplicate line is safer than a hidden
-    parallel link, and an edge to nowhere hides a device the operator should know about.
+    (down if either end says down); ghost links and differently-spelled ports are never de-duplicated.** A port id
+    that is only a MAC counts as its port description (the name the other end uses). A duplicate line is safer than a
+    hidden parallel link, and an edge to nowhere hides a device the operator should know about.
 14. **A failed task deletes nothing.** Only a successful answer — including an empty "LLDP is not enabled" —
     may remove rows. A timeout or a failed login must leave the topology as it was, and the per-device lock
     must be released either way.
@@ -823,11 +824,14 @@ Keep the two in step; `confetti-interop-checker` reports drift.
 44. **AS areas of different AS do not cover each other unless their nodes make it unavoidable, and drawing them moves nothing.**
     `asAreas` starts with one box per AS, splits where two AS would meet, and joins parts again only when that adds no cover
     of another AS (a tolerance of `JOIN_SLACK` px², not "meets nothing new": one unavoidable touch once brought the big box
-    back). Every node is in exactly one box of its own AS. Checked by R62.
-45. **An unknown node seen by several devices is moved only from far outside them to a place inside, so it moves once.** The move
-    writes the shared saved places, so it must be stable: the trigger is "outside the device box grown by `UNKNOWN_OUT`" and every
+    back). Every node is in exactly one box of its own AS. The drawn boxes are split and joined the same way round the nodes
+    with no AS (`asAreas` third argument), which get no box; `keepOutOfAs` still uses only the AS nodes. Checked by R62.
+45. **An unknown node seen by several devices is moved only from far outside them (By site: also from inside a site box) to a
+    free place inside them, so it moves once.** The move
+    writes the shared saved places, so it must be stable: the trigger is "outside the device box grown by `UNKNOWN_OUT`, or (By site) inside a site box" and every
     candidate is inside that box. Devices never move; nothing is saved in History, Compare or Focus. Do not replace the trigger
-    with a distance to its devices: two far-apart devices would move the node on every load. Checked by R63.
+    with a distance to its devices: two far-apart devices would move the node on every load. In By site an unknown node keeps out
+    of site boxes other than its one device's own (`siteRects`); a shared node with no free place stays. Checked by R63.
 
 46. **A map name is only a label.** `devices.display_name` changes nothing but what the topology shows: the hostname, `devices.key`,
     aliases, LLDP name matching and the device type (read from the hostname) never use it, and Rename is off while `readOnlyView()`.

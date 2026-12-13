@@ -185,7 +185,7 @@ function loadDefaults() {
             ', password from ' + SOURCE_TEXT[c.password_source] +
             ', enable secret from ' + SOURCE_TEXT[c.enable_secret_source] +
             ', SNMP community from ' + SOURCE_TEXT[c.snmp_community_source] +
-            (c.updated_at ? '. Last changed ' + c.updated_at + '.' : '.');
+            (c.updated_at ? '. Last changed ' + new Date(c.updated_at).toLocaleString() + '.' : '.');
     });
 }
 
@@ -329,7 +329,7 @@ function loadDevices() {
                 '" data-name="' + ctxMenu.attr(d.hostname || '') + '"><td><input type="checkbox" value="' + d.device_id + '"' +
                 (checked[d.device_id] ? ' checked' : '') + ' aria-label="Select ' + esc(d.hostname) + '"></td>' +
                 '<td><a href="/devices/' + d.device_id + '">' + esc(d.hostname) + '</a></td>' +
-                '<td>' + esc(d.mgmt_ip) + '</td><td>' + own + '</td><td>' + esc(d.updated_at || '') + '</td>' +
+                '<td>' + esc(d.mgmt_ip) + '</td><td>' + own + '</td><td>' + esc(d.updated_at ? new Date(d.updated_at).toLocaleString() : '') + '</td>' +
                 '<td><button type="button" class="btn-small" onclick="testLogin(' + d.device_id + ', this, this.nextElementSibling)">Test login</button>' +
                 '<span class="msg"></span></td></tr>';
         });

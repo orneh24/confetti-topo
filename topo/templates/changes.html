@@ -25,7 +25,11 @@ tbody tr.selected td:first-child { box-shadow: inset 4px 0 0 var(--blue), inset 
 td.when { white-space: nowrap; }
 /* Every column is as wide as its content; Notes (the last) takes the rest of the row, so there is no extra space after each column. */
 #table th, #table td { width: 1%; white-space: nowrap; }
-#table th:last-child, #table td:last-child { width: auto; white-space: normal; min-width: 200px; }
+#table th:last-child, #table td:last-child { width: auto; white-space: normal; min-width: 140px; }
+/* Headings, Device, Change, Before and After wrap, so the table fits a 1280 px window without a sideways scroll. */
+#table th { white-space: normal; vertical-align: bottom; }
+#table td:nth-child(3), #table td:nth-child(7), #table td:nth-child(8) { white-space: normal; overflow-wrap: break-word; }
+#table td:nth-child(5) { white-space: normal; min-width: 130px; max-width: 200px; }
 #table td:nth-child(6) { white-space: normal; min-width: 150px; max-width: 320px; }   /* a long subject wraps, Notes keeps its room */
 #table td:nth-child(6) button { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-align: left; }
 /* Column widths: static/colresize.js (kept in confetti-topo-changes-columns, data-col-key). */
@@ -515,14 +519,14 @@ function render() {
     document.getElementById('rows').innerHTML = html;
     document.getElementById('empty').style.display = list.length ? 'none' : 'block';
     document.getElementById('count-note').textContent = (list.length === events.length
-        ? events.length + ' changes' : list.length + ' of ' + events.length + ' changes') +
-        (rowCount !== list.length ? ' in ' + rowCount + ' rows' : '');
+        ? events.length + (events.length === 1 ? ' change' : ' changes') : list.length + ' of ' + events.length + ' changes') +
+        (rowCount !== list.length ? ' in ' + rowCount + (rowCount === 1 ? ' row' : ' rows') : '');
     // "N rows stand for M changes": said once, above the table, whenever folding hides rows.
     var note = document.getElementById('fold-note'), folded = Object.keys(groups).length;
     var standing = list.length - Object.keys(groups).reduce(function (s, k) { return s + groups[k].length; }, 0) + folded;
     note.hidden = !folded;
     if (folded) {
-        note.textContent = standing + ' rows stand for ' + list.length + ' changes (' + folded + ' item' + (folded === 1 ? '' : 's') +
+        note.textContent = standing + (standing === 1 ? ' row stands for ' : ' rows stand for ') + list.length + ' changes (' + folded + ' item' + (folded === 1 ? '' : 's') +
             ' changed more than once). Open "N changes" on a row to see each one, or untick Fold repeats.';
     }
     // The server sends at most LOAD_LIMIT changes per window: say so, or the counts above look complete when they are not.

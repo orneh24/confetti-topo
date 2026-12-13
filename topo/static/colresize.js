@@ -5,7 +5,7 @@
 // (a table can name its own key with data-col-key; the device pages share one). A table opts out with data-no-resize.
 // topo only (not shared with confetti-traffic). Loaded by base.html after ctxmenu.js.
 (function () {
-    var COMPACT_MAX = 360, MIN_W = 40;
+    var COMPACT_MAX = 360, MIN_W = 40, LAST_MIN = 140;
 
     function headCells(table) {
         var head = table.tHead;
@@ -30,11 +30,13 @@
         var resizedAt = 0;
 
         function compact() { return table.classList.contains('cols-compact'); }
-        function fitTable() {   // a compact table is exactly as wide as its columns
-            if (!compact()) { table.style.width = ''; return; }
+        // A compact table is exactly as wide as its columns. A resized one stays wide enough that the last column, which
+        // takes the rest of the row, keeps LAST_MIN px: wider columns then scroll sideways instead of squeezing it away.
+        function fitTable() {
             var sum = 0;
-            ths.forEach(function (th) { if (th.offsetParent !== null) { sum += parseInt(th.style.width, 10) || 0; } });
-            table.style.width = sum + 'px';
+            ths.forEach(function (th) { if (getComputedStyle(th).display !== 'none') { sum += parseInt(th.style.width, 10) || 0; } });
+            table.style.width = compact() ? sum + 'px' : '';
+            table.style.minWidth = !compact() && table.classList.contains('resized') ? sum + LAST_MIN + 'px' : '';
         }
         // Fix every shown column at its width now (rounded up, so nothing that fits is cut); a hidden one keeps auto.
         function freeze() {
@@ -53,7 +55,7 @@
         function reset() {
             ths.forEach(function (t) { t.style.width = ''; });
             table.classList.remove('resized', 'cols-compact');
-            table.style.width = '';
+            table.style.width = table.style.minWidth = '';
             try { localStorage.removeItem(KEY); } catch (err) { /* nothing saved */ }
         }
         // Every column as narrow as its widest cell on one line (capped), then fixed there.
@@ -79,7 +81,8 @@
             ths.forEach(function (th, i) { if (w[i] > 0 && (i < last || saved.compact)) { th.style.width = w[i] + 'px'; any = true; } });
             if (any) {
                 table.classList.add('resized');
-                if (saved.compact) { table.classList.add('cols-compact'); fitTable(); }
+                if (saved.compact) { table.classList.add('cols-compact'); }
+                fitTable();
             }
         }
 

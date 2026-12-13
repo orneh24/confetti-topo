@@ -14,9 +14,10 @@ function rectsMeet(a, b, gap) {
 // The AS areas. items: [{id, asn, rect}], one per node that has an AS. Returns [{asn, box, ids}].
 // One box per AS, unless boxes of two different AS would meet: then the box with the widest empty gap between its nodes
 // is split there, until nothing meets or what still meets is single nodes. Parts of one AS that did not need to be
-// apart are then joined again. No node moves.
+// apart are then joined again. No node moves. others: the rects of shown nodes that have no AS; the boxes are split and
+// joined round them the same way, so a box does not cover a node that is not in its AS.
 var JOIN_SLACK = 2000;   // px² of extra cover a join may add: a sliver along an edge that already touches
-function asAreas(items, gap) {
+function asAreas(items, gap, others) {
     function make(members) {
         return { asn: members[0].asn, members: members, box: members.map(function (m) { return m.rect; }).reduce(unionRect) };
     }
@@ -25,6 +26,11 @@ function asAreas(items, gap) {
         (byAs[it.asn] = byAs[it.asn] || []).push(it);
     });
     var parts = Object.keys(byAs).map(function (asn) { return make(byAs[asn]); });
+    // Each node with no AS is a part of its own, shrunk by the padding it does not have, and is left out of the answer.
+    (others || []).forEach(function (r, i) {
+        var h = gap / 2, box = { left: r.left + h, right: r.right - h, top: r.top + h, bottom: r.bottom - h };
+        parts.push(make([{ id: null, asn: '~' + i, rect: box }]));
+    });
 
     function meets(p, q) { return String(p.asn) !== String(q.asn) && rectsMeet(p.box, q.box, gap); }
 
@@ -77,7 +83,7 @@ function asAreas(items, gap) {
             }
         }
     }
-    return parts.map(function (p) {
+    return parts.filter(function (p) { return p.members[0].id !== null; }).map(function (p) {
         return { asn: p.asn, box: p.box, ids: p.members.map(function (m) { return m.id; }) };
     });
 }
@@ -95,9 +101,9 @@ function deviceBox(pos, margin) {
 
 function inBox(box, p) { return p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom; }
 
-// Unknown nodes that may be moved: seen by two or more nodes, all of them known devices, and lying outside box.
-// Returns [{id, owners}].
-function sharedOutliers(edges, pos, box) {
+// Unknown nodes that may be moved: seen by two or more nodes, all of them known devices, and lying outside box, or
+// at a place bad(point) refuses (By site: inside a site box). Returns [{id, owners}].
+function sharedOutliers(edges, pos, box, bad) {
     var links = {};
     edges.forEach(function (e) {
         [[e.from, e.to], [e.to, e.from]].forEach(function (p) {
@@ -105,7 +111,7 @@ function sharedOutliers(edges, pos, box) {
         });
     });
     return Object.keys(links).sort().map(function (id) { return { id: id, owners: Object.keys(links[id]) }; }).filter(function (g) {
-        return box && pos[g.id] && !inBox(box, pos[g.id]) && g.owners.length > 1 &&
+        return box && pos[g.id] && (!inBox(box, pos[g.id]) || (!!bad && bad(pos[g.id]))) && g.owners.length > 1 &&
             g.owners.every(function (o) { return o.indexOf('dev:') === 0 && !!pos[o]; });
     });
 }

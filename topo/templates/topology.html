@@ -942,14 +942,23 @@ function tuckUnknown() {
         return best;
     }
 
+    // By site: an unknown node belongs in no other site's box (o: its one device, null when several see it).
+    var sites = layoutMode === 'site' ? siteRects(pos) : {};
+    function siteClash(o, x, y) {
+        var rect = asRect({ x: x, y: y });
+        return Object.keys(sites).some(function (k) { return !(o && k === nodeSite[o]) && rectsMeet(rect, sites[k], 0); });
+    }
+
     var moved = [], byOwner = {};
     var box = deviceBox(pos, UNKNOWN_OUT);
-    sharedOutliers(edges, pos, box).forEach(function (g) {
+    function inSite(p) { return siteClash(null, p.x, p.y); }
+    sharedOutliers(edges, pos, box, inSite).forEach(function (g) {
         var best = null;
         sharedCandidates(g.owners, pos, box).forEach(function (c) {
-            var score = Math.min(room(g.id, null, c.x, c.y), 60) - c.far * 0.08 - (asClash(g.id, null, c.x, c.y) ? 1000 : 0);
+            var score = Math.min(room(g.id, null, c.x, c.y), 60) - c.far * 0.08 - (asClash(g.id, null, c.x, c.y) ? 1000 : 0) - (inSite(c) ? 2000 : 0);
             if (!best || score > best.score) { best = { score: score, x: c.x, y: c.y }; }
         });
+        if (inBox(box, pos[g.id]) && inSite(best)) { return; }   // no place outside the site boxes: leave it
         pos[g.id] = { x: best.x, y: best.y };   // the next one keeps clear of this one
         network.moveNode(g.id, best.x, best.y);
         moved.push(g.id);
@@ -959,13 +968,13 @@ function tuckUnknown() {
         var p = pos[o], base = Math.atan2(p.y - cy, p.x - cx);   // away from the middle of the map
         byOwner[o].forEach(function (id) {
             var far = Math.hypot(pos[id].x - p.x, pos[id].y - p.y) > UNKNOWN_NEAR;
-            if (!far && room(id, o, pos[id].x, pos[id].y) >= UNKNOWN_CLEAR && !asClash(id, o, pos[id].x, pos[id].y)) { return; }
+            if (!far && room(id, o, pos[id].x, pos[id].y) >= UNKNOWN_CLEAR && !asClash(id, o, pos[id].x, pos[id].y) && !siteClash(o, pos[id].x, pos[id].y)) { return; }
             var best = null;
             [UNKNOWN_RING, UNKNOWN_RING + 50, UNKNOWN_RING + 100, UNKNOWN_RING + 160, UNKNOWN_RING + 230].forEach(function (r) {
                 for (var k = 0; k < 24; k++) {
                     var a = base + k * Math.PI / 12, x = p.x + r * Math.cos(a), y = p.y + r * Math.sin(a);
                     var turn = Math.abs(Math.atan2(Math.sin(a - base), Math.cos(a - base)));
-                    var score = Math.min(room(id, o, x, y), 60) - (r - UNKNOWN_RING) * 0.08 - turn - (asClash(id, o, x, y) ? 1000 : 0);
+                    var score = Math.min(room(id, o, x, y), 60) - (r - UNKNOWN_RING) * 0.08 - turn - (asClash(id, o, x, y) ? 1000 : 0) - (siteClash(o, x, y) ? 1000 : 0);
                     if (!best || score > best.score) { best = { score: score, x: x, y: y }; }
                 }
             });
@@ -1034,6 +1043,10 @@ function fitMap(ids) {
         network.redraw();   // vis measures the boxes while it draws: nodes just moved or renamed need a draw first
         var box = nodeBounds(list);
         if (!box) { return; }
+        if (cmpGrouped && !part) {   // the block boxes and their titles reach well above the nodes
+            var areas = compareBoxes();
+            Object.keys(areas).forEach(function (k) { box = unionRect(box, areas[k]); });
+        }
         var scale = Math.min(part ? 1.5 : 1, 0.95 * freeW / (box.right - box.left + 2 * FIT_PAD),
                              0.95 * wrapH / (box.bottom - box.top + 2 * FIT_PAD));
         network.moveTo({ position: { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, scale: scale,
@@ -1566,8 +1579,8 @@ function treeKey(data, root) {
 function updateMasterBar() {
     var bar = document.getElementById('master-bar');
     bar.style.display = masterNode ? '' : 'none';
-    document.getElementById('tidy-btn').disabled = treeOn || cmpOn();
-    document.getElementById('rearrange-btn').disabled = treeOn || cmpOn();
+    document.getElementById('tidy-btn').disabled = treeOn || readOnlyView();
+    document.getElementById('rearrange-btn').disabled = treeOn || readOnlyView();
     if (!masterNode) { return; }
     var n = rawData && rawData.nodes.filter(function (x) { return x.id === masterNode; })[0];
     var name = n ? n.label : masterNode;
@@ -1664,7 +1677,7 @@ function updateCompareUi() {
     Object.keys(CMP_KEYS).forEach(function (id) { document.getElementById(id).disabled = !cmpOn(); });
     document.getElementById('cmp-from').value = cmpFrom;
     document.getElementById('cmp-to').value = cmpTo;
-    ['tidy-btn', 'rearrange-btn'].forEach(function (id) { document.getElementById(id).disabled = cmpOn(); });
+    ['tidy-btn', 'rearrange-btn'].forEach(function (id) { document.getElementById(id).disabled = treeOn || readOnlyView(); });
     if (!cmpOn()) { document.getElementById('cmp-bar').style.display = 'none'; }
 }
 
@@ -1789,17 +1802,20 @@ function showCompareBar(data) {
     document.getElementById('cmp-bar').style.display = '';
 }
 
-// Grouped: the changed nodes keep their places (a grid when they have none), the unchanged ones are packed in rows below.
+// Grouped: the changed nodes keep their places (moved apart where two would overlap; a grid when they have none), the
+// unchanged ones are packed in rows below. Nothing is saved while comparing.
 var CMP_CELL_W = 280, CMP_CELL_H = 120, CMP_GAP = 240;
 function compareGroupPositions(data) {
     function changed(n) { return !!n.cmp && n.cmp !== 'same'; }
     function order(x, y) { return (!!x.ghost - !!y.ghost) || (x.label.toLowerCase() < y.label.toLowerCase() ? -1 : 1); }
     var top = data.nodes.filter(changed).sort(order), rest = data.nodes.filter(function (n) { return !changed(n); }).sort(order);
     var places = {}, box = null;
-    top.forEach(function (n) {
-        if (n.x === undefined) { return; }
-        places[n.id] = { x: n.x, y: n.y };
-        var r = { left: n.x, right: n.x, top: n.y, bottom: n.y };
+    top.forEach(function (n) { if (n.x !== undefined) { places[n.id] = { x: n.x, y: n.y }; } });
+    // What is gone is drawn where it was, often on top of what replaced it: unknown nodes move first, then the rest.
+    spreadFree(top.filter(function (n) { return n.ghost && places[n.id]; }).map(function (n) { return n.id; }), places);
+    spreadFree(Object.keys(places), places);
+    Object.keys(places).forEach(function (id) {
+        var p = places[id], r = { left: p.x, right: p.x, top: p.y, bottom: p.y };
         box = box ? unionRect(box, r) : r;
     });
     function grid(list, left, startY, cols) {
@@ -2470,20 +2486,43 @@ function asBoxes(pos, skip) {
 var nodeSite = {};   // device node id -> its site ('' = none)
 var SITE_PAD = 34;
 var SITE_HEAD_MAX = 160;   // a site box grows no further than this to lift its title
+// The room each site box takes, padding and title included.
+function siteRects(pos) {
+    var boxes = {};
+    Object.keys(nodeSite).forEach(function (id) {
+        if (!pos[id]) { return; }
+        var k = nodeSite[id];
+        boxes[k] = boxes[k] ? unionRect(boxes[k], asRect(pos[id])) : asRect(pos[id]);
+    });
+    Object.keys(boxes).forEach(function (k) {
+        var b = boxes[k];
+        boxes[k] = { left: b.left - SITE_PAD, right: b.right + SITE_PAD, top: b.top - SITE_PAD - 20, bottom: b.bottom + SITE_PAD };
+    });
+    return boxes;
+}
 // The two blocks of a grouped compare, drawn in place of the site and AS boxes.
-function drawCompareAreas(ctx) {
+// The box drawn for each block, title included: {Changed: rect, Unchanged: rect}. fitMap makes room for them too.
+function compareBoxes() {
     var pos = network.getPositions(), boxes = {};
     Object.keys(nodeCmp).forEach(function (id) {
         if (!pos[id]) { return; }
         var b = asRect(pos[id]), k = nodeCmp[id] ? 'Changed' : 'Unchanged';
         boxes[k] = boxes[k] ? unionRect(boxes[k], b) : b;
     });
+    Object.keys(boxes).forEach(function (k) {
+        var b = boxes[k];
+        boxes[k] = { left: b.left - SITE_PAD, right: b.right + SITE_PAD, top: b.top - SITE_PAD - 44, bottom: b.bottom + SITE_PAD + 12 };
+    });
+    return boxes;
+}
+
+function drawCompareAreas(ctx) {
+    var boxes = compareBoxes();
     ctx.save();
     Object.keys(boxes).forEach(function (name) {
-        var b = boxes[name], pad = SITE_PAD;
-        var x = b.left - pad, y = b.top - pad - 44, w = b.right - b.left + 2 * pad, h = b.bottom - b.top + 2 * pad + 56;
+        var b = boxes[name];
         ctx.beginPath();
-        ctx.roundRect(x, y, w, h, 8);
+        ctx.roundRect(b.left, b.top, b.right - b.left, b.bottom - b.top, 8);
         ctx.globalAlpha = 0.35;
         ctx.fillStyle = themeColor('--bg-muted');
         ctx.fill();
@@ -2494,7 +2533,7 @@ function drawCompareAreas(ctx) {
         ctx.font = 'bold 38px monospace';
         ctx.textBaseline = 'top';
         ctx.fillStyle = themeColor('--text');
-        ctx.fillText(name, x + 12, y + 10);
+        ctx.fillText(name, b.left + 12, b.top + 10);
     });
     ctx.restore();
 }
@@ -2546,13 +2585,13 @@ function drawSiteAreas(ctx) {
 // every frame, so the answer is kept until a node moves or changes its AS.
 var asDrawn = { key: null, parts: [] };
 function drawnAsAreas() {
-    var pos = network.getPositions(), items = [], key = '';
-    Object.keys(nodeAs).forEach(function (id) {
-        if (!pos[id]) { return; }
-        items.push({ id: id, asn: nodeAs[id], rect: asRect(pos[id]) });
+    var pos = network.getPositions(), items = [], others = [], key = '';
+    Object.keys(pos).forEach(function (id) {
+        if (nodeAs[id] !== undefined) { items.push({ id: id, asn: nodeAs[id], rect: asRect(pos[id]) }); }
+        else { others.push(asRect(pos[id])); }
         key += id + ' ' + nodeAs[id] + ' ' + Math.round(pos[id].x) + ' ' + Math.round(pos[id].y) + ';';
     });
-    if (key !== asDrawn.key) { asDrawn = { key: key, parts: asAreas(items, 2 * AS_PAD) }; }
+    if (key !== asDrawn.key) { asDrawn = { key: key, parts: asAreas(items, 2 * AS_PAD, others) }; }
     return asDrawn.parts;
 }
 
@@ -3296,10 +3335,19 @@ function showLinkPanel(edgeId) {
     var reports = document.getElementById('lp-reports');
     reports.textContent = '';
     var details = edge.details || [];
+    // A device that does not answer ping still has the report from its last good poll: say how old it can be.
+    var silent = {};
+    rawData.nodes.forEach(function (n) { if ((n.id === edge.from || n.id === edge.to) && n.reachable === 0) { silent[n.hostname || n.label] = true; } });
     details.forEach(function (d) {
         var h = document.createElement('h4');
         h.textContent = 'Reported by ' + (d.reported_by || 'a device');
         reports.appendChild(h);
+        if (silent[d.reported_by]) {
+            var stale = document.createElement('div');
+            stale.className = 'sub';
+            stale.textContent = d.reported_by + ' does not answer ping: this is its last known state.';
+            reports.appendChild(stale);
+        }
         (LINK_FIELDS[edge.layer] || []).forEach(function (f) {
             if (d[f[0]] !== null && d[f[0]] !== undefined && d[f[0]] !== '') { addRow(reports, f[1], String(d[f[0]])); }
         });
@@ -3462,8 +3510,8 @@ function openContextMenu(id, x, y, linkId) {
             { label: 'Reset view', action: fitMap },
             { label: 'Export PNG', action: exportPng },
             { label: 'Export JSON', action: exportJson },
-            { label: 'Tidy AS areas', action: tidyAsAreas, disabled: treeOn },
-            { label: 'Re-arrange', action: rearrange, disabled: treeOn },
+            { label: 'Tidy AS areas', action: tidyAsAreas, disabled: treeOn || readOnlyView() },
+            { label: 'Re-arrange', action: rearrange, disabled: treeOn || readOnlyView() },
             // The poll bar is hidden on this full-height page (static/pollbar.js keeps the function).
             { label: 'Collect now (poll every device)', action: function () { if (window.collectNow) { window.collectNow().then(function (o) { toast(o.text); }); } } },
             // The page footer's two fun buttons are hidden on this full-height page; they live here instead.

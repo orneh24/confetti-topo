@@ -6,7 +6,17 @@
 /* The boxes move and resize (dashgrid.js, as on the dashboard), so the grid has an even number of columns: Events and Syslog
    start half a row each (.half). Below 760 px one column. */
 @media (min-width: 760px) { .container { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 1100px) { .container { grid-template-columns: repeat(4, minmax(0, 1fr)); } .section.half { grid-column: span 2; } }
+@media (min-width: 1200px) { .container { grid-template-columns: repeat(4, minmax(0, 1fr)); } .section.half { grid-column: span 2; } }
+/* Sources (a URL and a time) needs two columns; long values wrap, so none of these boxes scrolls sideways. */
+@media (min-width: 1200px) { .section[data-box="sources"] { grid-column: span 2; } }
+/* Modern's side menu takes width: keep two columns longer, or these boxes are too narrow for their tables. */
+@media (min-width: 1200px) and (max-width: 1399px) {
+    :root[data-layout="modern"] .container { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    :root[data-layout="modern"] .section.half, :root[data-layout="modern"] .section[data-box="sources"] { grid-column: auto; }
+}
+[data-box="device"] .kv span:last-child { overflow-wrap: anywhere; min-width: 0; }
+[data-box="identifiers"] td:nth-child(2), [data-box="sources"] td:nth-child(2) { overflow-wrap: break-word; }
+[data-box="identifiers"] th, [data-box="identifiers"] td { padding-left: 4px; padding-right: 4px; }
 @media (min-width: 1900px) { .container { grid-template-columns: repeat(6, minmax(0, 1fr)); } .section.half { grid-column: span 3; } }
 .hint { margin-bottom: 8px; }
 .msg { font-size: 11px; margin-left: 8px; }
