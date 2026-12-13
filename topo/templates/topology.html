@@ -2843,7 +2843,7 @@ function renderUnknownList(box, q) {
         });
     });
     var all = rawData.nodes.filter(function (n) { return n.ghost; });
-    var list = q ? all.filter(function (n) { return (n.label || '').toLowerCase().indexOf(q) >= 0; }) : all;
+    var list = q ? all.filter(function (n) { return devMatches(n, q); }) : all;   // also the address behind a map name
     list.sort(function (a, b) { return a.label.toLowerCase() < b.label.toLowerCase() ? -1 : 1; });
     if (!all.length) { return; }
     var head = document.createElement('div');
@@ -3132,7 +3132,7 @@ function showNodePanel(id) {
     if (isSubnet) {
         addRow(info, 'subnet', node.label);
     } else if (node.ghost) {
-        addRow(info, 'address', node.label);
+        addRow(info, 'address', node.hostname || node.label);
         if (node.asn) { asRow(info, node.asn); }
     } else {
         fetch('/api/devices/' + node.device_id).then(function (r) { return r.json(); }).then(function (d) {
@@ -3370,9 +3370,10 @@ function loadNotes() {
         .catch(function () { /* keep the last ones */ });
 }
 
-// The name the map shows for a known device, for every viewer (PUT /api/devices/<id>/display-name). Empty = the
-// hostname. Not offered for unknown nodes and subnets, or while an old or compared map is on screen.
-function canRename(node) { return !!node && !node.ghost && node.device_id !== null && node.device_id !== undefined && !readOnlyView(); }
+// The name the map shows, for every viewer: a known device (PUT /api/devices/<id>/display-name) or an unknown node
+// (PUT /api/topology/names). Empty = the hostname, or the address or LLDP name that was seen. Not offered for subnets,
+// or while an old or compared map is on screen.
+function canRename(node) { return !!node && (node.ghost || (node.device_id !== null && node.device_id !== undefined)) && !readOnlyView(); }
 
 function nameEditor(box, node) {
     box.textContent = '';
@@ -3390,7 +3391,9 @@ function nameEditor(box, node) {
     row.className = 'note-row';
     var msg = document.createElement('span');
     msg.className = 'sub';
-    msg.textContent = field.value ? 'hostname: ' + node.hostname : '';
+    // What the node is called without a map name.
+    var own = !node.ghost ? 'hostname' : (node.id.indexOf('ghost:peer:') === 0 ? 'address' : 'LLDP name');
+    msg.textContent = field.value ? own + ': ' + node.hostname : '';
     function button(text, action) {
         var b = document.createElement('button');
         b.type = 'button';
@@ -3400,21 +3403,21 @@ function nameEditor(box, node) {
         row.appendChild(b);
     }
     function save(name) {
-        fetch('/api/devices/' + node.device_id + '/display-name', {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name }),
+        fetch(node.ghost ? '/api/topology/names' : '/api/devices/' + node.device_id + '/display-name', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: node.id, name: name }),
         }).then(function (r) {
             return r.json().then(function (d) { return { ok: r.ok, data: d }; });
         }).then(function (res) {
             if (!res.ok) { msg.textContent = res.data.error || 'not saved'; return; }
             node.label = res.data.name || node.hostname;
-            toast(res.data.name ? 'Shown on the map as ' + node.label : 'The map shows the hostname again');
+            toast(res.data.name ? 'Shown on the map as ' + node.label : 'The map shows the ' + own + ' again');
             if (selectedNode === node.id) { showNodePanel(node.id); }
             load();
         }).catch(function () { msg.textContent = 'could not reach this server'; });
     }
     field.onkeydown = function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); save(field.value); } };
     button('Save name', function () { save(field.value); });
-    if (field.value) { button('Use hostname', function () { save(''); }); }
+    if (field.value) { button('Use ' + own, function () { save(''); }); }
     row.appendChild(msg);
     box.appendChild(head);
     box.appendChild(field);
@@ -3529,7 +3532,7 @@ function openContextMenu(id, x, y, linkId) {
     } else {
         var isDevice = !node.ghost && node.device_id !== null && node.device_id !== undefined;
         // A device carries its management IP; a peer ghost is labelled with its IP.
-        var ip = node.mgmt_ip || (id.indexOf('ghost:peer:') === 0 ? node.label : '');
+        var ip = node.mgmt_ip || (id.indexOf('ghost:peer:') === 0 ? node.hostname || node.label : '');
         pollItem = { label: 'Poll now', action: function () {}, disabled: true };
         spec = { title: node.mgmt_ip ? node.label + ' | ' + node.mgmt_ip : node.label,   // e.g. csr-1 | 192.0.2.1
                  items: [

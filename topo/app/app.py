@@ -1769,19 +1769,48 @@ def api_topology_positions_clear():
 DISPLAY_NAME_MAX = 64
 
 
+def _map_name(name):
+    """The stripped map name ("" = remove it), or None if it is not one line of at most DISPLAY_NAME_MAX characters."""
+    if not isinstance(name, str) or len(name.strip()) > DISPLAY_NAME_MAX or not name.strip().isprintable():
+        return None
+    return name.strip()
+
+
+BAD_NAME = "name must be one line of at most {} characters".format(DISPLAY_NAME_MAX)
+
+
 @app.route("/api/devices/<int:device_id>/display-name", methods=["PUT"])
 def api_device_display_name(device_id):
     """{name}: the name the topology map shows for this device; an empty name goes back to the hostname. One line of at
     most 64 characters. Only a label: the hostname, the device's identity and peer matching do not change."""
-    data = request.get_json(force=True, silent=True) or {}
-    name = data.get("name")
-    if not isinstance(name, str) or len(name.strip()) > DISPLAY_NAME_MAX or not name.strip().isprintable():
-        return jsonify({"error": "name must be one line of at most {} characters".format(DISPLAY_NAME_MAX)}), 400
+    name = _map_name((request.get_json(force=True, silent=True) or {}).get("name"))
+    if name is None:
+        return jsonify({"error": BAD_NAME}), 400
     conn = db.get_db()
-    if not conn.execute("UPDATE devices SET display_name = ? WHERE id = ?", (name.strip(), device_id)).rowcount:
+    if not conn.execute("UPDATE devices SET display_name = ? WHERE id = ?", (name, device_id)).rowcount:
         return jsonify({"error": "not found"}), 404
     conn.commit()
-    return jsonify({"status": "saved" if name.strip() else "removed", "name": name.strip()})
+    return jsonify({"status": "saved" if name else "removed", "name": name})
+
+
+@app.route("/api/topology/names", methods=["PUT"])
+def api_topology_name_put():
+    """{target, name}: the map name of an unknown node ('ghost:...'); an empty name removes it. Same rules as a device's."""
+    data = request.get_json(force=True, silent=True) or {}
+    target, name = data.get("target"), _map_name(data.get("name"))
+    if not isinstance(target, str) or not target.startswith("ghost:") or len(target) > 400:
+        return jsonify({"error": "target must be the id of an unknown node (ghost:...)"}), 400
+    if name is None:
+        return jsonify({"error": BAD_NAME}), 400
+    conn = db.get_db()
+    if name:
+        conn.execute("INSERT INTO node_names (node_id, name, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT(node_id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at",
+                     (target, name, db.sqlite_now()))
+    else:
+        conn.execute("DELETE FROM node_names WHERE node_id = ?", (target,))
+    conn.commit()
+    return jsonify({"status": "saved" if name else "removed", "name": name})
 
 
 NOTE_MAX = 2000

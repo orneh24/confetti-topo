@@ -352,6 +352,14 @@ def init_db():
             updated_at TEXT NOT NULL
         );
 
+        -- The operator's name for an unknown node of the topology map (node_id 'ghost:...'), which has no devices row to hold
+        -- display_name. A label only; never an identity.
+        CREATE TABLE IF NOT EXISTS node_names (
+            node_id    TEXT PRIMARY KEY,
+            name       TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
         -- Syslog from devices (same table and parser as confetti-traffic;
         -- see syslog_core.py). The origin, origin_id and msg_hash columns and their indexes
         -- are added by syslog_core.migrate() below.

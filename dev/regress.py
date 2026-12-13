@@ -3522,7 +3522,7 @@ need(g.sharedOutliers(edges, pos, wide, all).length > 0, 'a node in a refused pl
 def _():
     p = []
     m, conn = fresh_db()
-    from app import topology
+    from app import history, topology
     client = m["appmod"].app.test_client()
     dev = add_device(conn, "192.0.2.1", "edge-rtr")
     other = add_device(conn, "192.0.2.2", "core-rtr")
@@ -3546,9 +3546,26 @@ def _():
     need(client.put("/api/devices/99999/display-name", json={"name": "a"}).status_code == 404, "an unknown device must be a 404", p)
     client.put(url, json={"name": ""})
     need(node()["label"] == "edge-rtr" and row()["display_name"] == "", "an empty name goes back to the hostname", p)
+    # An unknown node: named through /api/topology/names, and what was seen stays in hostname.
+    _put_adj(conn, dev, "bgp", "203.0.113.9")
+    conn.commit()
+    gid = "ghost:peer:203.0.113.9"
+    ghost = lambda: [n for n in topology.build(conn)["nodes"] if n["id"] == gid][0]
+    put = lambda body: client.put("/api/topology/names", json=body)
+    shape = history._shape(topology.build(conn))
+    r = put({"target": gid, "name": " ISP router "})
+    need(r.status_code == 200 and ghost()["label"] == "ISP router" and ghost()["hostname"] == "203.0.113.9", "unknown node rename: %r %r" % (r.status_code, ghost()), p)
+    need(history._shape(topology.build(conn)) == shape, "a map name alone counts as a map change", p)
+    need(aliases() == known, "a map name of an unknown node became an alias", p)
+    for bad in ({"target": "dev:%d" % dev, "name": "a"}, {"target": gid, "name": "x" * 65}, {"target": gid, "name": "a\nb"}, {"name": "a"}, {"target": gid}):
+        need(put(bad).status_code == 400, "accepted %r" % bad, p)
+    need(ghost()["label"] == "ISP router", "a refused name changed the stored one", p)
+    put({"target": gid, "name": ""})
+    need(ghost()["label"] == "203.0.113.9", "an empty name goes back to the address", p)
     page = read("topo/templates/topology.html")
-    need("node.device_id !== undefined && !readOnlyView(); }" in page and "disabled: !canRename(node)" in page,
-         "topology.html: Rename must be off for unknown nodes and on an old or compared map", p)
+    need("(node.ghost || (node.device_id !== null && node.device_id !== undefined)) && !readOnlyView(); }" in page and "disabled: !canRename(node)" in page,
+         "topology.html: Rename must be off for subnets and on an old or compared map", p)
+    need("all.filter(function (n) { return devMatches(n, q); })" in page, "topology.html: the Unknown list must still find a renamed node by its address", p)
     need("(n.hostname || '').toLowerCase().indexOf(q)" in page, "topology.html: the device search must still find a renamed device by hostname", p)
     conn.close()
     return p

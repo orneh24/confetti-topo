@@ -254,7 +254,8 @@ def build(conn, layer=None):
     def ghost_id(kind, key, linux=False):
         gid = "ghost:{}:{}".format(kind, key)
         if gid not in nodes:
-            nodes[gid] = {"id": gid, "label": key, "group": "unknown", "device_id": None, "ghost": True,
+            # hostname keeps what was seen (the address or LLDP name) when the operator gives the node a map name.
+            nodes[gid] = {"id": gid, "label": key, "hostname": key, "group": "unknown", "device_id": None, "ghost": True,
                           "device_type": "linux" if linux else "unknown", "vendor": ""}
         return gid
 
@@ -345,6 +346,10 @@ def build(conn, layer=None):
 
     if "connected" in wanted:
         _connected(conn, nodes, edges, names)
+
+    for r in conn.execute("SELECT node_id, name FROM node_names"):
+        if r["node_id"] in nodes:
+            nodes[r["node_id"]]["label"] = r["name"]
 
     # Saved places from the topology page; a node with no row is left for the page to lay out.
     # "positions" has every saved place, also those of nodes the page makes up itself (a group of unknown nodes).

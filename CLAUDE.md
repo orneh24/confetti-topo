@@ -308,7 +308,8 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   the node and link cards, included in the JSON export. An empty note deletes it.
 - **Name on map** (constraint 46): `devices.display_name`, set from the map (right-click a device, **Rename on map...**, or the node
   card), `PUT /api/devices/<id>/display-name` `{name}` (one line, 64 characters; empty = the hostname). `/api/topology` then gives it
-  as the node's `label` and keeps `hostname`; the device search matches both. Only the map shows it. Not offered on unknown nodes, in
+  as the node's `label` and keeps `hostname`; the device search matches both. Only the map shows it. An unknown node can be named
+  the same way (`node_names`, `PUT /api/topology/names` `{target: "ghost:...", name}`; its `hostname` is the address or LLDP name seen). Not offered on subnets, in
   History or in Compare. A stored snapshot keeps the name it was taken with, and a rename alone makes no new snapshot.
 - **Poll results box**: starts folded when no task failed (`fold.byDefault`; the viewer's own Collapse / Expand wins).
 - **Device page status strip**: ping, poll (or "N of M tasks failed"), VPN not supported, sessions, flapping, template drift, interface errors 24 h and ports down, each a link to its box.
@@ -833,7 +834,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     with a distance to its devices: two far-apart devices would move the node on every load. In By site an unknown node keeps out
     of site boxes other than its one device's own (`siteRects`); a shared node with no free place stays. Checked by R63.
 
-46. **A map name is only a label.** `devices.display_name` changes nothing but what the topology shows: the hostname, `devices.key`,
+46. **A map name is only a label.** `devices.display_name` (and `node_names` for an unknown node, never an alias or a match) changes nothing but what the topology shows: the hostname, `devices.key`,
     aliases, LLDP name matching and the device type (read from the hostname) never use it, and Rename is off while `readOnlyView()`.
     Checked by R64.
 
