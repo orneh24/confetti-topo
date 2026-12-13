@@ -302,8 +302,8 @@
                     <label for="f-template_name">template</label><select id="f-template_name" name="template_name"></select>
                     <label for="f-enabled">polling enabled</label><input id="f-enabled" name="enabled" type="checkbox">
                 </div>
-                <datalist id="role-list"><option value="router"><option value="switch"><option value="firewall"><option value="node"></datalist>
-                <datalist id="platform-list"><option value="cisco_ios"><option value="cisco_xe"><option value="paloalto_panos"><option value="snmp"><option value="confetti_node"><option value="linux"></datalist>
+                <datalist id="role-list"><option value="router"><option value="switch"><option value="firewall"><option value="node"><option value="unknown"></datalist>
+                <datalist id="platform-list"><option value="cisco_ios"><option value="cisco_xe"><option value="paloalto_panos"><option value="snmp"><option value="confetti_node"><option value="linux"><option value="unknown"></datalist>
                 <button type="submit">Save</button><span class="msg" id="edit-msg"></span>
             </form>
         </div>
@@ -318,7 +318,7 @@ DashGrid.init({ container: '.container', prefix: 'confetti-topo', page: 'device'
 var deviceId = {{ device_id }};
 
 // A node is polled only when it came from a Confetti Traffic hub (platform confetti_node); any other node is not.
-function isUnpolled(d) { return d.role === 'node' && d.platform !== 'confetti_node'; }
+function isUnpolled(d) { return d.platform === 'unknown' || (d.role === 'node' && d.platform !== 'confetti_node'); }
 
 function esc(s) {
     var d = document.createElement('div');
@@ -1099,7 +1099,7 @@ ctxMenu.register('page', function (el, ev) {
         { label: 'Show on topology', action: function () { window.location.href = '/topology?device=' + deviceId; } },
         { label: 'Routing table', action: function () { window.location.hash = 'routes'; } },
         { label: 'Export routes CSV', action: exportRoutesCsv, disabled: !routeList.length },
-        { label: d.enabled ? 'Disable polling' : 'Enable polling', disabled: isNode, action: function () {
+        { label: d.enabled ? 'Disable polling' : 'Enable polling', disabled: isNode && d.platform !== 'unknown', action: function () {
             fetch('/api/devices/' + deviceId, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: d.enabled ? 0 : 1 }) }).then(loadDevice);
         } },

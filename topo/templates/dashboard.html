@@ -184,7 +184,7 @@ function kv(k, v, cls) {
 }
 
 // A node is polled only when it came from a Confetti Traffic hub (platform confetti_node); any other node is not.
-function isUnpolled(d) { return d.role === 'node' && d.platform !== 'confetti_node'; }
+function isUnpolled(d) { return d.platform === 'unknown' || (d.role === 'node' && d.platform !== 'confetti_node'); }
 
 function esc(s) {
     var d = document.createElement('div');
@@ -299,7 +299,7 @@ function pollRank(d) {
     return d.fail_count > 0 ? 0 : (d.failed_tasks || []).length ? 0.5 : (d.last_poll_ok ? 2 : 1);
 }
 // The stored role "router" is also the default, so show what the map draws (a switch, a firewall) in its place.
-function shownRole(d) { return d.role === 'router' && d.device_type ? d.device_type : d.role; }
+function shownRole(d) { return (d.role === 'router' || (d.role === 'unknown' && d.device_type !== 'host')) && d.device_type ? d.device_type : d.role; }
 function textCell(field) { return function (d) { return esc(d[field]); }; }
 function textVal(field) { return function (d) { return String(d[field] || '').toLowerCase(); }; }
 
@@ -542,7 +542,7 @@ function loadKpis() {
         var failing = list.filter(function (d) { return d.fail_count > 0; });
         var silent = list.filter(function (d) { return d.reachable === 0; });
         var nodes = list.filter(isUnpolled).length;
-        setKpi('dev', list.length, '', (list.length - nodes) + ' polled, ' + nodes + ' nodes');
+        setKpi('dev', list.length, '', (list.length - nodes) + ' polled, ' + nodes + ' not polled');
         setKpi('fail', failing.length, failing.length ? 'bad' : 'good',
             failing.slice(0, 3).map(function (d) { return d.hostname; }).join(', '));
         setKpi('ping', silent.length, silent.length ? 'bad' : 'good',

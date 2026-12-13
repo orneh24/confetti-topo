@@ -150,7 +150,7 @@ def _tick(executor):
             due = "0"
         rows = conn.execute(
             """SELECT id FROM devices
-               WHERE enabled = 1 AND poll_state = 'idle' AND (role != 'node' OR platform = 'confetti_node')
+               WHERE enabled = 1 AND poll_state = 'idle' AND (role != 'node' OR platform = 'confetti_node') AND platform != 'unknown'
                  AND """ + due + """
                LIMIT ?""",
             args + [config.POLL_WORKERS * 2],

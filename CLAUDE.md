@@ -70,7 +70,7 @@ Per device, twelve tasks run independently, **each committing its own transactio
 `Invalid input`, and PAN-OS has none; a new switch gets it from its second poll, once its model is known). Partial failure is the normal case — an LLDP timeout must never discard interface data
 collected 200ms earlier. `role='node'` devices (confetti-traffic's imported Alpine fleet) are polled only when their platform is
 `confetti_node`, and then through the hub, not by SSH (`collectors/hub.py`, constraint 39); any other node is never polled —
-`poller.py`'s device-selection query is `role != 'node' OR platform = 'confetti_node'`.
+`poller.py`'s device-selection query is `role != 'node' OR platform = 'confetti_node'`. A device whose platform is `unknown` is not polled either, only pinged (constraint 64).
 
 All twelve tasks share **one SSH session** per poll (PAN-OS: one keygen per poll) (`ssh.run_tasks` is a generator, so each task still commits
 before the next command runs). Each apply step deletes that device's rows not seen in this poll — a removed
@@ -527,7 +527,7 @@ There is no Packer template: topo is installed once per environment, so the buil
 | Path | Route | Notes |
 |---|---|---|
 | Manual | `POST /api/devices` | Operator-entered, from the Devices page |
-| Subnet sweep | `POST /api/discover/sweep` | IPv4, at most /20. TCP connect to port 22 only (a firewall with SSH off must be added by hand or seed file) — coarse on purpose; the poller's own `version` task does real identification next cycle |
+| Subnet sweep | `POST /api/discover/sweep` | IPv4, at most /20. A swept device is only pinged until its platform is set (constraint 64). TCP connect to port 22 only (a firewall with SSH off must be added by hand or seed file) — coarse on purpose; the poller's own `version` task does real identification next cycle |
 | YAML seed file | `POST /api/discover/seedfile` | `seed/devices.yaml.sample` shows the shape |
 | confetti-traffic import | `POST /api/discover/confetti` (typed URL) or `POST /api/discover/traffic` (the URL saved in Settings; Settings can also re-import on a timer, `GET\|PUT /api/settings/traffic-import`) | `GET <hub_url>/endpoints`, imported as `role='node'`, `vendor='alpine'`, `platform='confetti_node'` — managed through the hub, never SSH-polled. `site` is the endpoint's `group_name`, which is confetti-traffic's *effective* group: a group set on its dashboard overrides what the node registers, so an override changes `site` on the next import |
 | LLDP crawl | `POST /api/lldp/adopt` | A neighbor with an unknown management IP, added inventory-only (polling off) |
@@ -685,7 +685,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
    hostname must never be overwritten with a raw IP string on re-sweep.
 10. **confetti-traffic's imported nodes get explicit `vendor='alpine'`, `platform='confetti_node'`** in
     `collectors/confetti.py` — empty strings would fall through to `identity._create_device`'s
-    `cisco`/`cisco_ios` defaults and mislabel every Alpine VM as a Cisco router.
+    `unknown` defaults, and they would never be polled through the hub.
 11. **Events are written inside the transaction of the change they describe, and not on a task's first
     poll.** `events.emit()` must never commit. `events.is_baseline()` suppresses events until the task has an
     `ok=1` row in `poll_history`. `device_unreachable` / `device_recovered` fire only on the 0 → failing and
@@ -941,6 +941,11 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     moves, the places are never saved (`treeOn`), a second run changes nothing, and toggling AS areas in a tree layout lays it out
     again. Free (Tidy AS areas) and By site are not touched. Checked by R81.
 
+64. **A device with no known platform is only pinged.** `identity._create_device` gives a new device `unknown` for role, vendor and platform
+    when the source names none (manual add, sweep, seed file, LLDP crawl). `platform='unknown'` is never claimed by the poller, Poll now and
+    Test login answer 400, and ping is unchanged. Setting a platform on the device page starts polling; setting it back to `unknown` clears the
+    old poll failure. A role of `unknown` with a known platform counts as not set for the switch / firewall guess. Checked by R82.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -968,7 +973,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); the next constraint (64) takes `R82`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); the next constraint (65) takes `R83`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

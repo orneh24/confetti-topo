@@ -50,7 +50,8 @@ def device_type(role, model, hostname, platform=None):
         return "firewall"
     if platform in ("linux", "confetti_node"):
         return "linux"
-    if role not in ("router", None, ""):
+    # "unknown" role with a known platform counts as not set, so a switch or firewall is still recognised.
+    if role not in ("router", None, "") and not (role == "unknown" and platform not in ("unknown", None, "")):
         return "host"
     text = "{} {}".format(model or "", hostname or "").lower()
     parts = [x.rstrip("0123456789") for x in re.split(r"[^a-z0-9]+", text)]
@@ -238,13 +239,14 @@ def build(conn, layer=None):
     for d in conn.execute("SELECT id, hostname, display_name, role, model, vendor, platform, reachable, mgmt_ip, site "
                           "FROM devices"):
         nid = "dev:{}".format(d["id"])
+        kind = device_type(d["role"], d["model"], d["hostname"], d["platform"])
         names[d["id"]] = d["hostname"]
         nodes[nid] = {
             # label is what the map shows: the operator's own name for it if one is set, else the hostname.
-            "id": nid, "label": d["display_name"] or d["hostname"], "hostname": d["hostname"], "group": d["role"],
+            "id": nid, "label": d["display_name"] or d["hostname"], "hostname": d["hostname"], "group": "router" if d["role"] == "unknown" and kind != "host" else d["role"],
             "device_id": d["id"], "ghost": False, "reachable": d["reachable"], "mgmt_ip": d["mgmt_ip"],
             "asn": device_as.get(d["id"]),
-            "device_type": device_type(d["role"], d["model"], d["hostname"], d["platform"]),
+            "device_type": kind,
             "vendor": (d["vendor"] or "").lower(),
             # The map groups by it ("By site", site bundles, the grouped device list). A device with no site of its own counts
             # its BGP AS as its site, so two AS are two sites. Worked out here, never stored in devices.site.
@@ -260,7 +262,7 @@ def build(conn, layer=None):
         return gid
 
     # A known device that a neighbor sees as plain Linux is a Linux server, whatever vendor it was added with
-    # (an LLDP-adopted device starts with the Cisco defaults).
+    # (one added by hand may carry another vendor).
     for r in conn.execute("SELECT device_id, remote_device_id, remote_mgmt_ip, remote_descr, remote_chassis, remote_sysname "
                           "FROM lldp_neighbors WHERE remote_descr LIKE '%inux%'"):
         remote, _ = resolve_lldp(ctx, r["device_id"], r["remote_device_id"], r["remote_mgmt_ip"],

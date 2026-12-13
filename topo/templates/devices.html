@@ -87,9 +87,9 @@ colPick.attach(document.getElementById('dev-table'), document.getElementById('de
                [5, 9, 10, 11, 12, 13]);
 
 // A node is polled only when it came from a Confetti Traffic hub (platform confetti_node); any other node is not.
-function isUnpolled(d) { return d.role === 'node' && d.platform !== 'confetti_node'; }
+function isUnpolled(d) { return d.platform === 'unknown' || (d.role === 'node' && d.platform !== 'confetti_node'); }
 // The stored role "router" is also the default, so show what the map draws (a switch, a firewall) in its place.
-function shownRole(d) { return d.role === 'router' && d.device_type ? d.device_type : d.role; }
+function shownRole(d) { return (d.role === 'router' || (d.role === 'unknown' && d.device_type !== 'host')) && d.device_type ? d.device_type : d.role; }
 
 function esc(s) {
     var d = document.createElement('div');
@@ -476,7 +476,7 @@ ctxMenu.register('device', function (tr) {
             var btn = document.createElement('button');   // pollDevice wants a button to disable
             pollDevice(d.id, btn);
         } },
-        { label: d.enabled ? 'Disable polling' : 'Enable polling', disabled: isNode, action: function () {
+        { label: d.enabled ? 'Disable polling' : 'Enable polling', disabled: isNode && d.platform !== 'unknown', action: function () {
             fetch('/api/devices/' + d.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: d.enabled ? 0 : 1 }) }).then(loadDevices);
         } },

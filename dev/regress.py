@@ -174,7 +174,7 @@ def fresh_db():
 
 def add_device(conn, ip, hostname="rtr", role="router"):
     m = app_modules()
-    did = m["identity"].ingest(conn, [("mgmt_ip", ip)], {"hostname": hostname, "role": role},
+    did = m["identity"].ingest(conn, [("mgmt_ip", ip)], {"hostname": hostname, "role": role, "platform": "cisco_ios"},
                                source="manual")
     conn.commit()
     return did
@@ -4922,6 +4922,41 @@ after = tree_state()
 if after != before:
     results.append(("FAIL", "clean", "the run changed files in the tree",
                     sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))[:20]))
+@check("R82", "a device added with no platform is stored as unknown, only pinged and never polled; the hub import keeps its platform")
+def _():
+    # Constraint 64.
+    p = []
+    m, conn = fresh_db()
+    from app import reach, topology
+    client = m["appmod"].app.test_client()
+    r = client.post("/api/devices", json={"mgmt_ip": "192.0.2.50"})
+    d = r.get_json()
+    need(r.status_code in (200, 201) and (d["role"], d["vendor"], d["platform"]) == ("unknown",) * 3, "new device: %r" % d, p)
+    node = m["identity"].ingest(conn, [("mgmt_ip", "192.0.2.51")], {"role": "node", "vendor": "alpine", "platform": "confetti_node"}, "confetti")
+    conn.commit()
+    platform = conn.execute("SELECT platform FROM devices WHERE id = ?", (node,)).fetchone()[0]
+    need(platform == "confetti_node", "the hub import lost its platform: %r" % platform, p)
+    for path in ("poll", "credentials/test"):
+        a = client.post("/api/devices/%d/%s" % (d["id"], path))
+        need(a.status_code == 400 and "platform" in a.get_json()["error"], "%s of an unknown platform: %r" % (path, a.status_code), p)
+    need("AND platform != 'unknown'" in read("topo/app/poller.py"), "the poller claims an unknown platform", p)
+    state = client.post("/api/poller/collect-now").status_code
+    asked = conn.execute("SELECT poll_requested_at FROM devices WHERE id = ?", (d["id"],)).fetchone()[0]
+    need(state == 200 and asked == "", "Collect now asked an unknown platform: %r %r" % (state, asked), p)
+    seen = []
+    reach.run_cycle(ping=lambda ip: seen.append(ip) or True)
+    need("192.0.2.50" in seen, "an unknown device is not pinged: %r" % seen, p)
+    conn.execute("UPDATE devices SET fail_count = 3, last_poll_error = 'x' WHERE id = ?", (d["id"],))
+    conn.commit()
+    client.put("/api/devices/%d" % d["id"], json={"platform": "unknown"})
+    row = conn.execute("SELECT fail_count, last_poll_error FROM devices WHERE id = ?", (d["id"],)).fetchone()
+    need(tuple(row) == (0, ""), "an old poll failure stayed: %r" % (tuple(row),), p)
+    need(topology.device_type("unknown", "", "access-switch-1", "cisco_ios") == "switch", "role unknown with a platform: the switch guess is lost", p)
+    need(topology.device_type("unknown", "", "edge-box", "unknown") == "host", "an unknown device is drawn as a router", p)
+    conn.close()
+    return p
+
+
 shutil.rmtree(TMP, ignore_errors=True)
 
 results.sort(key=lambda r: (len(r[1]), r[1]))

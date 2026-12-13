@@ -876,7 +876,8 @@ def api_put_flap_display():
 
 # ---- Poll mode, Collect now and the status bar (constraint 59). Only decides what the poller claims; never
 # touches a device, the per-device lock or the backoff.
-_POLLABLE = "enabled = 1 AND (role != 'node' OR platform = 'confetti_node')"
+_POLLABLE = "enabled = 1 AND (role != 'node' OR platform = 'confetti_node') AND platform != 'unknown'"
+UNKNOWN_PLATFORM = "platform unknown: only ping checks this device; set its platform on the device page"
 
 
 def _epoch_iso(t):
@@ -1215,6 +1216,8 @@ def api_test_credentials(device_id):
     device = dict(row)
     if device["role"] == "node":
         return jsonify({"ok": False, "error": "role=node devices are never polled, so they have no login to test"}), 400
+    if device["platform"] == "unknown":
+        return jsonify({"ok": False, "error": UNKNOWN_PLATFORM}), 400
     creds = ssh_collector.resolve_credentials(conn, device_id)
     transport = platforms.get(device["platform"])["transport"]
     collector = panos_collector if transport == "xml_api" else ssh_collector
@@ -1246,6 +1249,9 @@ def api_poll_device_now(device_id):
     dev = conn.execute("SELECT role, platform FROM devices WHERE id = ?", (device_id,)).fetchone()
     if dev["role"] == "node" and dev["platform"] != "confetti_node":
         return jsonify({"error": "this node is not polled: only a node imported from a Confetti Traffic hub (platform confetti_node) is"}), 400
+
+    if dev["platform"] == "unknown":
+        return jsonify({"error": UNKNOWN_PLATFORM}), 400
 
     # The per-device lock: claim only an idle device, so this never polls beside the scheduled poll (constraint 14).
     claimed = conn.execute("UPDATE devices SET poll_state = 'running' WHERE id = ? AND poll_state = 'idle'", (device_id,))
@@ -1296,6 +1302,9 @@ def api_update_device(device_id):
     updates["id"] = device_id
     conn.execute("UPDATE devices SET {} WHERE id = :id".format(set_clause), updates)
     taken = identity.add_operator_aliases(conn, device_id, updates)
+    if updates.get("platform") == "unknown":   # it is no longer polled, so an old poll failure must not stay on it
+        conn.execute("UPDATE devices SET fail_count = 0, last_poll_error = '' WHERE id = ?", (device_id,))
+        conn.execute("DELETE FROM task_status WHERE device_id = ?", (device_id,))
     if "template_name" in updates:
         drift.refresh(conn, device_id)
     conn.commit()
