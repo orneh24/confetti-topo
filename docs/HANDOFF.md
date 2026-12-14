@@ -1,5 +1,13 @@
 # confetti-topo — handoff
 
+## Add an unknown node as a device, tighter toolbar (2026-12-14)
+
+- Topology: right-click an unknown node, or its card, "Add as managed device..." (constraint 71, R89). Verified in a
+  browser on the mock lab (all four map layouts; Standard, Retro 95, Terminal; History) and on real hardware: a BGP
+  peer (IOS 15.4) added from the map was polled with no failed task. Compare was not tried in the browser.
+- Toolbar: the Look group stays on one row at 1280 and 1366 px; "Hierarchical (left to right)" is now "Left to right",
+  "Bundle site links" is "Bundle sites".
+
 ## SNMP data, link traffic and combined-link tags (2026-12-14)
 
 Constraints 69 and 70, checks R87 and R88 (R71 extended, shown red without its change; R87 and R88 were not). New columns

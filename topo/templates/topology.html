@@ -6,8 +6,10 @@
 <style>
 .filters { padding: 8px 24px; display: flex; gap: 6px 18px; align-items: center; flex-wrap: wrap; background: var(--bg-card); border-bottom: 1px solid var(--border); flex: 0 0 auto; }
 /* Toolbar groups: Show (what is on the map), Look (how it is drawn), Actions (do something). */
-.tb-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.tb-group + .tb-group { border-left: 1px solid var(--border); padding-left: 18px; }
+.tb-group { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
+/* Tight on purpose: the Look group has to stay on one row on a 1280 px window. */
+.tb-group button, .tb-group select { padding-left: 5px !important; padding-right: 5px !important; }
+.tb-group + .tb-group { border-left: 1px solid var(--border); padding-left: 8px; }
 .tb-label { font-size: 10px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
 .tb-group .hist-label { margin-left: 0; }
 /* A switched-on toggle is filled, not only ticked (Retro 95 and MS-DOS keep their own pressed look from layout.css). */
@@ -118,9 +120,9 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     <div class="tb-group" role="group" aria-label="Look">
     <span class="tb-label">Look</span>
     <label class="hist-label" title="Hierarchical: a tree from the best connected device, one row per hop (not saved); left to right turns it on its side. By site: each site in its own box; these places are saved and can be dragged. Free: the saved places. Only this browser remembers the choice">Layout
-        <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="tree" selected>Hierarchical</option><option value="tree-lr">Hierarchical (left to right)</option><option value="site">By site</option><option value="free">Free</option></select></label>
+        <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="tree" selected>Hierarchical</option><option value="tree-lr">Left to right</option><option value="site">By site</option><option value="free">Free</option></select></label>
     <label class="hist-label" id="bundle-label" style="display:none" title="By site only: the links between two sites are drawn as one line with a count. Click that line, or select a device, to see its links. A session that is down is always drawn. Only this browser remembers it">
-        <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle site links</label>
+        <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle sites</label>
     <button class="active" id="icons-btn" aria-pressed="true" onclick="toggleIcons(this)" title="Draw devices as icons with a vendor mark. Off: plain boxes for every device">Device icons</button>
     <button class="active" id="vendor-btn" aria-pressed="true" onclick="toggleVendor(this)" title="Show the vendor mark and name beside each device icon">Vendor icons</button>
     <button class="active" id="as-btn" aria-pressed="true" onclick="toggleAsAreas(this)" title="Draw a box around the routers of each BGP AS (needs BGP shown)">AS areas</button>
@@ -178,6 +180,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="sub" id="np-sub"></div>
         <div id="np-info"></div>
         <div id="np-name"></div>
+        <div id="np-add"></div>
         <div id="np-same"></div>
         <h4>Links</h4>
         <div id="np-links"></div>
@@ -486,7 +489,7 @@ function layerColors() {
 }
 function toVisEdges(edges) {
     var LAYER_COLOR = layerColors();
-    // By site with "Bundle site links": the links between two sites become one line each (a session that is down, a link of
+    // By site with "Bundle sites": the links between two sites become one line each (a session that is down, a link of
     // the selected device and a bundle clicked open stay as they are). One link between two sites is not worth a bundle.
     var bundles = {};
     if (bundleOn()) {
@@ -1453,7 +1456,7 @@ function restoreLayoutMode() {
     updateBundleBox();
 }
 
-// "Bundle site links" (By site only): the links between two sites are one line with a count between the sites' best connected
+// "Bundle sites" (By site only): the links between two sites are one line with a count between the sites' best connected
 // devices, unless the device is selected, the bundle was clicked open, or the session is down. A view setting of this browser.
 var BUNDLE_KEY = 'confetti-topo-bundle-links';
 var expandedBundles = {};   // bundle key -> true once clicked open
@@ -3241,6 +3244,7 @@ function showNodePanel(id) {
     }
     renderNodeLinks(id);
     nameEditor(document.getElementById('np-name'), node);
+    addEditor(document.getElementById('np-add'), node);
     sameEditor(document.getElementById('np-same'), node);
     noteEditor(document.getElementById('np-note'), id);
     document.getElementById('np-hide').checked = !!hiddenNodes[id];
@@ -3592,6 +3596,111 @@ function sameEditor(box, node) {
     box.appendChild(msg);
 }
 
+// "Add as managed device": an unknown node becomes a device (POST /api/devices) and is linked to it (node_links), so
+// it is drawn as that device also when no address matches, as with an LLDP name. SSH is ticked: managed means polled.
+function canAdd(node) { return !!node && node.ghost && node.device_type !== 'subnet' && !readOnlyView(); }
+// What the form starts with: a peer node's address, or the management address an LLDP neighbor advertises; a name
+// only when the operator had given the node one (else the poll names the device).
+function addDefaults(node, edges) {
+    var ip = node.id.indexOf('ghost:peer:') === 0 ? node.id.slice('ghost:peer:'.length) : '';
+    edges.forEach(function (e) {
+        if (ip || e.layer !== 'lldp' || (e.from !== node.id && e.to !== node.id)) { return; }
+        (e.details || []).forEach(function (d) { ip = ip || d.remote_mgmt_ip || ''; });
+    });
+    return { ip: ip, name: node.label !== node.hostname ? node.label : '' };
+}
+function isIpv4(text) { return /^(\d{1,3}\.){3}\d{1,3}$/.test(text) && text.split('.').every(function (n) { return n <= 255; }); }
+function addBody(node, ip, name, ssh, snmp) {
+    var body = { mgmt_ip: ip, poll_ssh: ssh, poll_snmp: snmp };
+    // Only pinged and not named: the LLDP name seen is better than "mgmt:<address>".
+    if (!name && !ssh && !snmp && node.id.indexOf('ghost:lldp:') === 0) { name = node.hostname; }
+    if (name) { body.hostname = name; }
+    return body;
+}
+
+function addEditor(box, node) {
+    box.textContent = '';
+    if (!canAdd(node)) { return; }
+    var start = addDefaults(node, rawData.edges);
+    var head = document.createElement('h4');
+    head.textContent = 'Add as managed device';
+    box.appendChild(head);
+    function field(label, value, placeholder) {
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'map-name';
+        input.maxLength = 64;
+        input.setAttribute('aria-label', label);
+        input.placeholder = placeholder;
+        input.value = value;
+        input.onkeydown = function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); add(); } };
+        box.appendChild(input);
+        return input;
+    }
+    var ip = field('IP address', start.ip, 'IP address');
+    var name = field('Hostname', start.name, 'hostname (empty: from poll)');
+    var row = document.createElement('div');
+    row.className = 'note-row';
+    row.style.flexWrap = 'wrap';
+    function tick(text, on) {
+        var label = document.createElement('label');
+        var chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = on;
+        label.appendChild(chk);
+        label.appendChild(document.createTextNode(' ' + text));
+        row.appendChild(label);
+        return chk;
+    }
+    var ssh = tick('Poll SSH', true), snmp = tick('Poll SNMP', false);
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn-small';
+    button.textContent = 'Add device';
+    button.title = 'Credentials come from Settings; change them on the device page';
+    button.onclick = add;
+    row.appendChild(button);
+    box.appendChild(row);
+    var msg = document.createElement('div');
+    msg.className = 'sub';
+    box.appendChild(msg);
+
+    function send(url, method, body) {
+        return fetch(url, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); });
+    }
+    function add() {
+        var address = ip.value.trim();
+        if (!isIpv4(address)) { msg.textContent = 'enter an IPv4 address'; ip.focus(); return; }
+        var taken = rawData.nodes.filter(function (n) { return !n.ghost && n.mgmt_ip === address; })[0];
+        if (taken) { msg.textContent = address + ' is already ' + taken.label + ': use Link below'; return; }
+        // Where the viewer sees it: a node just unfolded from "N unknown" has no saved place yet.
+        var place = !treeOn && (network.getPositions([node.id])[node.id] || (rawData.positions || {})[node.id]);
+        button.disabled = true;
+        send('/api/devices', 'POST', addBody(node, address, name.value.trim(), ssh.checked, snmp.checked)).then(function (res) {
+            if (!res.ok) { msg.textContent = res.data.error || 'not added'; button.disabled = false; return; }
+            var id = res.data.id;
+            return send('/api/topology/links', 'PUT', { target: node.id, device_id: id }).then(function (link) {
+                // The new device stays where the unknown node was.
+                return place ? send('/api/topology/positions', 'PUT', { positions: (function (o) { o['dev:' + id] = place; return o; })({}) })
+                    .then(function () { return link; }) : link;
+            }).then(function (link) {
+                toast('Added ' + (res.data.hostname || address) + (link.ok ? '' : ', but not linked: ' + (link.data.error || '')));
+                closeNodePanel();
+                load();
+            });
+        }).catch(function () { msg.textContent = 'could not reach this server'; button.disabled = false; });
+    }
+}
+
+function addOnMap(id) {
+    showNodePanel(id);
+    network.selectNodes([id]);
+    var input = document.querySelector('#np-add input');
+    if (input) { input.focus(); }
+    if (nodeSet.get(id)) { keepClear(network.getPositions([id])[id]); }
+}
+
 function linkOnMap(id) {
     showNodePanel(id);
     network.selectNodes([id]);
@@ -3716,6 +3825,7 @@ function openContextMenu(id, x, y, linkId) {
                               : { label: 'Focus on device', action: function () { setMaster(id); }, disabled: !isDevice },
             { label: 'Open device page', action: function () { window.location.href = '/devices/' + node.device_id; }, disabled: !isDevice },
             { label: 'Rename on map\u2026', action: function () { renameOnMap(id); }, disabled: !canRename(node) },
+            { label: 'Add as managed device\u2026', action: function () { addOnMap(id); }, disabled: !canAdd(node) },
             { label: 'Link to managed device\u2026', action: function () { linkOnMap(id); }, disabled: !canLink(node) },
             { label: 'View routing table', action: function () { window.location.href = '/devices/' + node.device_id + '#routes'; }, disabled: !isDevice },
             { label: 'Route lookup from here…', action: function () { window.location.href = '/find?route=' + node.device_id; }, disabled: !isDevice },

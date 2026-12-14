@@ -5294,6 +5294,32 @@ def _():
     return p
 
 
+@check("R89", "an unknown node can be added as a device from the map: address from what was seen, SSH ticked, then linked")
+def _():
+    # Constraint 71.
+    page, p = _page_node(("canAdd", "addDefaults", "isIpv4", "addBody"), r"""
+var compare = false;
+function readOnlyView() { return compare; }
+const peer = { id: 'ghost:peer:192.0.2.9', label: '192.0.2.9', hostname: '192.0.2.9', ghost: true };
+const lldp = { id: 'ghost:lldp:sw-9', label: 'sw-9', hostname: 'sw-9', ghost: true };
+if (!canAdd(peer) || canAdd({ id: 'dev:1', ghost: false, unknown: true }) || canAdd({ id: 'subnet:x', ghost: false, device_type: 'subnet' })) { bad.push('only an unknown node can be added'); }
+compare = true;
+if (canAdd(peer)) { bad.push('nothing is added from an old or compared map'); }
+const edges = [{ layer: 'bgp', from: 'dev:1', to: lldp.id, details: [{ remote_mgmt_ip: '203.0.113.1' }] },
+               { layer: 'lldp', from: 'dev:1', to: lldp.id, details: [{ remote_mgmt_ip: null }, { remote_mgmt_ip: '192.0.2.7' }] }];
+if (addDefaults(peer, []).ip !== '192.0.2.9' || addDefaults(peer, []).name !== '') { bad.push('a peer node gives its address and no name'); }
+if (addDefaults(lldp, edges).ip !== '192.0.2.7') { bad.push('an LLDP node gives the advertised address: ' + addDefaults(lldp, edges).ip); }
+if (addDefaults(Object.assign({}, lldp, { label: 'core' }), []).name !== 'core') { bad.push('a map name is kept'); }
+if (!isIpv4('192.0.2.1') || isIpv4('192.0.2.300') || isIpv4('router1') || isIpv4('')) { bad.push('address check'); }
+if (JSON.stringify(addBody(lldp, '192.0.2.7', '', true, false)) !== '{"mgmt_ip":"192.0.2.7","poll_ssh":true,"poll_snmp":false}') { bad.push('a polled device is named by its poll'); }
+if (addBody(lldp, '192.0.2.7', '', false, false).hostname !== 'sw-9' || 'hostname' in addBody(peer, '192.0.2.9', '', false, false)) { bad.push('ping only: the LLDP name, never an address as name'); }
+""", "add_check.js")
+    need("var ssh = tick('Poll SSH', true), snmp = tick('Poll SNMP', false);" in page, "topology.html: SSH is ticked when the form opens", p)
+    need("send('/api/topology/links', 'PUT', { target: node.id, device_id: id })" in page, "topology.html: the node must be linked to the new device", p)
+    need("disabled: !canAdd(node)" in page, "topology.html: the right-click menu item", p)
+    return p
+
+
 shutil.rmtree(TMP, ignore_errors=True)
 
 results.sort(key=lambda r: (len(r[1]), r[1]))

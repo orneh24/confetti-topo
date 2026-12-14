@@ -182,7 +182,7 @@ unique owner of that address (constraint 12), else a `ghost:peer:<ip>` shared wi
 with an address in the same subnet (orange): two devices get one line, three or more meet at a `subnet:<cidr>` node (`device_type`
 `subnet`, not a ghost, `device_id` null); a subnet holding a device's `mgmt_ip`, a /32 and a subnet with one device draw nothing;
 a port reported not up draws the line red and dashed. Constraint 23.
-The **Layout** dropdown (first in the Look group; Hierarchical is the default, Free is last; Hierarchical / Hierarchical (left to right) / By site / Free, `confetti-topo-layout-mode` `free|tree|tree-lr|site`, per browser) lays the map out as the focus tree does
+The **Layout** dropdown (first in the Look group; Hierarchical is the default, Free is last; Hierarchical / Left to right / By site / Free, `confetti-topo-layout-mode` `free|tree|tree-lr|site`, per browser) lays the map out as the focus tree does
 (`treePositions`), from the Focus device if one is set, else from the shown device with the most links (`autoRoot`); places are
 never saved (`treeOn`). Left to right (`tree-lr`) is the same tree turned on its side (`treePositions` option `leftRight`: one column per hop, the root on the left; Focus follows the picked direction). With **AS areas** on, a node with no AS that would lie inside an AS box is moved out of it along its row (column), and neighbouring AS boxes of one row are pushed apart (`keepOutOfAs`, `separateAsBoxes`, constraint 63). **By site** (`site`) is different: `sitePositions` puts each site (nodes carry `site`: `devices.site`, or when that is empty
 `AS <n>` from the device's BGP AS, so different AS are different sites; worked out in `topology.build`, never stored, and a
@@ -336,7 +336,7 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   Subject and Notes show at most two lines (the full text on hover and in the details pane). States are pills from `static/pills.js` (`statePill`) on every page; the Rainbow theme colours a table header by its column group (`th[data-grp]`). Syslog has a severity strip.
   The Devices page keeps its own filter chips and has a **Flapping sessions** chip (`/api/devices` gives `flapping`, the count of the device's flapping BGP sessions) and a "flapping" pill in its Poll column. Before 2026-12-01 the changes of one flapping item were one row only when flapping. **Syslog** has 7 and 14 day
   windows, a count per severity and "Load older messages" (the server answers 2000 rows at most; the 15 s refresh waits while older rows are shown). Backups and the Settings
-  credentials table have a filter box (`static/tablefilter.js`, `data-filter-table`; a bulk apply only touches the rows shown). On the topology, By site has "Bundle site links":
+  credentials table have a filter box (`static/tablefilter.js`, `data-filter-table`; a bulk apply only touches the rows shown). On the topology, By site has "Bundle sites":
   the links between two sites are one wide faint band with a count between their best linked devices (`bundleEdge`; what is in it shows while pointed at); a session that is down, the selected device's links and a
   bundle clicked open stay drawn; it is `confetti-topo-bundle-links`. AS areas start off in By site, and a list of more than 20 devices is grouped by site.
 - **Page help**: an empty Syslog page shows the IOS `logging host` lines for this server; Templates has "+ New from example". The Devices page puts the table first (sortable, Columns chooser) and folds "Add or discover devices"
@@ -652,7 +652,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
   - On each one: use the changed control, press Fit, select a node, and read the console.
   - **By site** saves node places on the server: never switch it on against `topo/topo.db`. Use a scratch mock database with
     several sites (`seed_mock_lab.py` makes only the site `lab`, so set more sites in that scratch copy), to see the site
-    boxes, the space between sites and Bundle site links.
+    boxes, the space between sites and Bundle sites.
   - Report the result per layout and name any layout not tested. A quick look is not "tested": say it was only a quick look.
 - Do not test phone or tablet screen sizes, or touch-only use cases (tap, swipe, long press, pinch). Test with a
   desktop browser window, mouse and keyboard.
@@ -991,6 +991,12 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     **Traffic** toggle (`confetti-topo-traffic`, off) labels only links whose port is not shared (drawn larger when zoomed
     out), a shared total is on the link card. Not on History or Compare. Checked by R88.
 
+71. **An unknown node is added as a device only by the operator's click, and then linked to it.** Right-click or the node
+    card (`addEditor` in topology.html): `POST /api/devices` (IP prefilled from a peer node or the advertised LLDP address,
+    checked as IPv4; SSH ticked; no name unless typed, so the poll names it), then `PUT /api/topology/links` so the node is
+    drawn as the new device also when no address matches. An address a device already has is pointed at Link instead.
+    Not offered in History or Compare. Checked by R89.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -1018,7 +1024,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); R87 and R88 are constraints 69 and 70 (SNMP data and rates, link traffic); the next constraint (71) takes `R89`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); R87 and R88 are constraints 69 and 70 (SNMP data and rates, link traffic); R89 is constraint 71 (add an unknown node as a device); the next constraint (72) takes `R90`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by
