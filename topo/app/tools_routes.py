@@ -12,6 +12,7 @@ from flask import Blueprint, Response, jsonify, render_template, request
 
 from . import config
 from . import db
+from . import topology
 from . import drift
 from . import ipam
 from . import rendering
@@ -75,10 +76,11 @@ def api_interface_stats(device_id):
     except ValueError:
         hours = 24
     rows = db.get_db().execute(
-        """SELECT at, input_errors, crc_errors, in_bytes, out_bytes FROM interface_stats
+        """SELECT at, input_errors, crc_errors, in_bytes, out_bytes, src FROM interface_stats
            WHERE device_id = ? AND name = ? AND at >= datetime('now', ? || ' hours') ORDER BY id""",
         (device_id, name, "-{:d}".format(hours))).fetchall()
-    rate_at = {at: (i, o) for at, i, o in ssh_collector.rates(rows)}
+    port = db.get_db().execute("SELECT speed FROM interfaces WHERE device_id = ? AND name = ?", (device_id, name)).fetchone()
+    rate_at = {at: (i, o) for at, i, o in ssh_collector.rates(rows, topology.speed_bps(port["speed"]) if port else None)}
     return jsonify([{"at": db.iso(r["at"]), "input_errors": r["input_errors"], "crc_errors": r["crc_errors"],
                      "in_bytes": r["in_bytes"], "out_bytes": r["out_bytes"],
                      "in_bps": rate_at.get(r["at"], (None, None))[0], "out_bps": rate_at.get(r["at"], (None, None))[1]}

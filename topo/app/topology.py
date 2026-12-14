@@ -200,6 +200,12 @@ def port_key(name):
     return kind + m.group(2)
 
 
+def speed_bps(text):
+    """"1000Mb/s", "1000Mbps", "10000 Kbit" -> bits per second; None when the text names no speed."""
+    m = re.match(r"\s*(\d+)\s*([KMG]?)b", text or "", re.IGNORECASE)
+    return int(m.group(1)) * {"": 1, "k": 10 ** 3, "m": 10 ** 6, "g": 10 ** 9}[m.group(2).lower()] if m else None
+
+
 def port_text(port, descr):
     """The port name to show: a port id that is only a MAC address (Linux lldpd) is shown as the port description."""
     return descr if norm_mac(port) and descr else port
@@ -322,6 +328,7 @@ def build(conn, layer=None):
                 link = frozenset([(r["device_id"], r["local_if"]), (remote, far_port)])
                 if link in seen:
                     seen[link]["details"].append(_lldp_report(r, names, how, port_state(r["device_id"], r["local_if"])))   # the other end's view of the same cable
+                    seen[link]["ports"].append((r["device_id"], r["local_if"]))
                     if port_down(r["device_id"], r["local_if"]):
                         seen[link]["up"] = False
                     continue
@@ -332,6 +339,7 @@ def build(conn, layer=None):
                 "from": "dev:{}".format(r["device_id"]), "to": target, "layer": "lldp",
                 "label": "{} - {}".format(r["local_if"], port_text(r["remote_port"], r["remote_port_descr"]) or "?"),
                 "details": [_lldp_report(r, names, how, port_state(r["device_id"], r["local_if"]))],
+                "ports": [(r["device_id"], r["local_if"])],
             }
             if port_down(r["device_id"], r["local_if"]):
                 edge["up"] = False
@@ -367,6 +375,7 @@ def build(conn, layer=None):
     if "connected" in wanted:
         _connected(conn, nodes, edges, names)
     edges = [e for e in edges if e["from"] != e["to"]]   # a linked address the device itself points at
+    _traffic(conn, edges, names)
 
     for r in conn.execute("SELECT node_id, name FROM node_names"):
         if r["node_id"] in nodes:
@@ -381,6 +390,37 @@ def build(conn, layer=None):
             nodes[p["node_id"]].update(x=p["x"], y=p["y"])
 
     return {"nodes": list(nodes.values()), "edges": edges, "positions": positions, "as_status": _as_health(sessions, nodes.values())}
+
+
+def _ospf_ports(rows):
+    """An OSPF adjacency runs over an interface; a BGP session names none."""
+    return [(x["device_id"], x["local_if"]) for x in rows if x["proto"] == "ospf"]
+
+
+def _traffic(conn, edges, names):
+    """edge["traffic"]: the current rate of the port(s) a link leaves through, for each end that has one. The rate is
+    the port's, so "shared" says it also carries other neighbors. A rate not read lately is left out."""
+    live = {}
+    for i in conn.execute(
+            "SELECT i.device_id, i.name, i.in_bps, i.out_bps, i.speed FROM interfaces i JOIN devices d ON d.id = i.device_id "
+            "WHERE (i.in_bps IS NOT NULL OR i.out_bps IS NOT NULL) "
+            "AND i.last_seen > datetime('now', '-' || MAX(3 * d.poll_interval_s, 900) || ' seconds')"):
+        live[(i["device_id"], port_key(i["name"]))] = i
+    neighbors = {}   # port -> the LLDP neighbors seen on it
+    for r in conn.execute("SELECT device_id, local_if, remote_chassis, remote_port FROM lldp_neighbors"):
+        neighbors.setdefault((r["device_id"], port_key(r["local_if"])), set()).add((r["remote_chassis"], r["remote_port"]))
+    for e in edges:
+        out = []
+        for device_id, port in e.pop("ports", []):
+            key = (device_id, port_key(port))
+            row = live.get(key)
+            if row is None or any(t["device_id"] == device_id and t["port"] == row["name"] for t in out):
+                continue
+            out.append({"device_id": device_id, "node": "dev:{}".format(device_id), "device": names.get(device_id),
+                        "port": row["name"], "in_bps": row["in_bps"], "out_bps": row["out_bps"],
+                        "speed_bps": speed_bps(row["speed"]), "shared": len(neighbors.get(key, ())) > 1})
+        if out:
+            e["traffic"] = out
 
 
 def _sessions(conn, protos, owners, device_as, names, ghost_id, nodes=None):
@@ -406,6 +446,7 @@ def _sessions(conn, protos, owners, device_as, names, ghost_id, nodes=None):
                 "from": "dev:{}".format(r["device_id"]), "to": gid,
                 "layer": r["proto"], "label": _session_label(r["proto"], ends, r["state"], kind),
                 "bgp_type": kind, "as_ends": ends, "up": _is_up(r), "flapping": bool(r["flapping"]),
+                "ports": _ospf_ports([r]),
                 "details": [_session_report(r, names)],
             })
         else:
@@ -433,6 +474,7 @@ def _sessions(conn, protos, owners, device_as, names, ghost_id, nodes=None):
                 "label": _session_label(proto, as_pair, (bad or ends)[0]["state"], kind),
                 "bgp_type": kind, "as_ends": as_pair,
                 "up": not bad, "flapping": any(x["flapping"] for x in ends),
+                "ports": _ospf_ports(ends),
                 "details": [_session_report(x, names) for x in ends],
             })
     return edges
@@ -483,7 +525,8 @@ def _ipsec(conn, ghost_id, edges):
         remote = r["peer_device_id"]
         if remote is None:
             edges.append({"from": "dev:{}".format(r["device_id"]), "to": ghost_id("peer", r["peer_ip"]), "layer": "ipsec",
-                          "label": "IPsec " + r["status"], "up": r["status"] == "up", "details": [_vpn_report(r)]})
+                          "label": "IPsec " + r["status"], "up": r["status"] == "up", "details": [_vpn_report(r)],
+                          "ports": [(r["device_id"], r["interface"])]})
         else:
             pairs.setdefault(frozenset([r["device_id"], remote]), {}).setdefault(r["device_id"], []).append(r)
     for pair, by_device in pairs.items():
@@ -505,7 +548,7 @@ def _ipsec(conn, ghost_id, edges):
             up = all(x["status"] == "up" for x in ends)
             edges.append({"from": "dev:{}".format(lo), "to": "dev:{}".format(hi), "layer": "ipsec",
                           "label": "IPsec " + ("up" if up else "down"), "up": up,
-                          "details": [_vpn_report(x) for x in ends]})
+                          "details": [_vpn_report(x) for x in ends], "ports": [(x["device_id"], x["interface"]) for x in ends]})
 
 
 def _connected(conn, nodes, edges, names):
@@ -540,7 +583,7 @@ def _connected(conn, nodes, edges, names):
             edges.append({
                 "from": "dev:{}".format(lo), "to": "dev:{}".format(hi), "layer": "connected", "label": network,
                 "up": not any(ends[d][2] not in (None, "up") for d in ends),
-                "details": [reports[lo], reports[hi]],
+                "details": [reports[lo], reports[hi]], "ports": [(lo, ends[lo][0]), (hi, ends[hi][0])],
             })
             continue
         sid = "subnet:{}".format(network)
@@ -549,7 +592,7 @@ def _connected(conn, nodes, edges, names):
         for dev in sorted(ends):
             edges.append({
                 "from": "dev:{}".format(dev), "to": sid, "layer": "connected", "label": ends[dev][0],
-                "up": ends[dev][2] in (None, "up"), "details": [reports[dev]],
+                "up": ends[dev][2] in (None, "up"), "details": [reports[dev]], "ports": [(dev, ends[dev][0])],
             })
 
 

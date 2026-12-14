@@ -11,6 +11,7 @@ ThreadPoolExecutor.
 
 import calendar
 import hashlib
+import json
 import time
 
 from netmiko import ConnectHandler
@@ -251,10 +252,55 @@ def _apply_version(conn, device_id, parsed, now):
         conn.execute("UPDATE devices SET mgmt_mac = ? WHERE id = ?", (parsed["mgmt_mac"], device_id))
 
 
+MIN_RATE_S = 30   # devices refresh their SNMP counters every few seconds: a shorter gap says nothing
+
+
+def _src(row):
+    return row["src"] if "src" in row.keys() else "cli"
+
+
+def _base(text):
+    try:
+        return json.loads(text) if text else {"src": "cli"}
+    except ValueError:
+        return {"src": "cli"}
+
+
+def _snmp_rates(conn, device_id, parsed):
+    """SNMP has counters only: in_bps / out_bps from two readings (octets * 8 / seconds of the device's own clock,
+    RFC 2863). No rate across a restart or counter discontinuity, a smaller counter, another collector's counters
+    (a CLI "clear counters" leaves SNMP's alone), or one above the port's speed."""
+    old = {r["name"]: r for r in conn.execute(
+        "SELECT name, counter_base, in_bps, out_bps FROM interfaces WHERE device_id = ?", (device_id,))}
+    for row in parsed:
+        if row.get("src") != "snmp":
+            continue
+        new = {"src": "snmp", "ticks": row.get("ticks"), "disc": row.get("discontinuity"),
+               "in": row.get("in_bytes"), "out": row.get("out_bytes")}
+        row["counter_base"] = new
+        before = old.get(row["name"])
+        last = _base(before["counter_base"]) if before else {"src": None}
+        if (last["src"] != "snmp" or last.get("disc") != new["disc"] or new["ticks"] is None
+                or last.get("ticks") is None or new["ticks"] < last["ticks"]):
+            continue
+        seconds = (new["ticks"] - last["ticks"]) / 100.0
+        if seconds < MIN_RATE_S:
+            row.update(counter_base=last, in_bps=before["in_bps"], out_bps=before["out_bps"])
+            continue
+        top = topology.speed_bps(row.get("speed"))
+        for way in ("in", "out"):
+            a, b = last.get(way), new[way]
+            if a is None or b is None or b < a:
+                continue
+            bps = int((b - a) * 8 / seconds)
+            row[way + "_bps"] = None if top and bps > top * 1.05 else bps
+
+
 def _apply_interfaces(conn, device_id, parsed, now):
+    _snmp_rates(conn, device_id, parsed)
     if parsed and not events.is_baseline(conn, device_id, "interfaces"):
         old = {r["name"]: r for r in conn.execute(
-            "SELECT name, oper_status, crc_errors FROM interfaces WHERE device_id = ?", (device_id,))}
+            "SELECT name, oper_status, crc_errors, counter_base FROM interfaces WHERE device_id = ?", (device_id,))}
         host = _hostname(conn, device_id)
         for row in parsed:
             before = old.get(row["name"])
@@ -266,7 +312,8 @@ def _apply_interfaces(conn, device_id, parsed, now):
                             "{} {}: {}".format(host, row["name"], row["oper_status"]),
                             "{} -> {}".format(before["oper_status"], row["oper_status"]))
             crc = row.get("crc_errors")
-            if crc is not None and before["crc_errors"] is not None and crc > before["crc_errors"]:
+            if (crc is not None and before["crc_errors"] is not None and crc > before["crc_errors"]
+                    and _base(before["counter_base"])["src"] == row.get("src", "cli")):
                 events.emit(conn, device_id, "interface_errors", "warning",
                             "{} {}: CRC errors rising".format(host, row["name"]),
                             "{} -> {}".format(before["crc_errors"], crc))
@@ -274,8 +321,8 @@ def _apply_interfaces(conn, device_id, parsed, now):
         conn.execute(
             """INSERT INTO interfaces (device_id, name, description, ip, prefix_len, network,
                    admin_status, oper_status, speed, duplex, input_errors, crc_errors, mtu, mac,
-                   in_bps, out_bps, last_seen)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   in_bps, out_bps, last_seen, counter_base)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(device_id, name) DO UPDATE SET
                    description=excluded.description, ip=excluded.ip, prefix_len=excluded.prefix_len,
                    network=excluded.network, admin_status=excluded.admin_status,
@@ -283,11 +330,12 @@ def _apply_interfaces(conn, device_id, parsed, now):
                    input_errors=excluded.input_errors, crc_errors=excluded.crc_errors,
                    mtu=excluded.mtu, mac=COALESCE(excluded.mac, interfaces.mac),   -- SNMP reports none
                     in_bps=excluded.in_bps, out_bps=excluded.out_bps,
-                   last_seen=excluded.last_seen""",
+                   last_seen=excluded.last_seen, counter_base=excluded.counter_base""",
             (device_id, row["name"], row["description"], row["ip"], row["prefix_len"], row["network"],
              row["admin_status"], row["oper_status"], row["speed"], row["duplex"],
              row.get("input_errors"), row.get("crc_errors"), row["mtu"], row.get("mac"),
-             row.get("in_bps"), row.get("out_bps"), now),
+             row.get("in_bps"), row.get("out_bps"), now,
+             json.dumps(row.get("counter_base") or {"src": row.get("src", "cli")})),
         )
     _record_interface_stats(conn, device_id, parsed, now)
     # Drop interfaces this poll no longer reported (removed subinterface,
@@ -590,7 +638,7 @@ def _record_interface_stats(conn, device_id, parsed, now):
     Bytes move on every busy interface, so a busy interface gets a sample on every poll: that is what
     the traffic graph is drawn from."""
     last = {r["name"]: r for r in conn.execute(
-        """SELECT name, input_errors, crc_errors, in_bytes, out_bytes, at FROM interface_stats
+        """SELECT name, input_errors, crc_errors, in_bytes, out_bytes, at, src FROM interface_stats
            WHERE device_id = ? AND id IN
                  (SELECT MAX(id) FROM interface_stats WHERE device_id = ? GROUP BY name)""",
         (device_id, device_id))}
@@ -599,32 +647,34 @@ def _record_interface_stats(conn, device_id, parsed, now):
         if all(v is None for v in now_vals):
             continue
         prev = last.get(row["name"])
-        if prev is not None and (prev["input_errors"], prev["crc_errors"], prev["in_bytes"], prev["out_bytes"]) == now_vals:
+        if prev is not None and prev["src"] == row.get("src", "cli") and (
+                prev["input_errors"], prev["crc_errors"], prev["in_bytes"], prev["out_bytes"]) == now_vals:
             age = conn.execute("SELECT strftime('%s', ?) - strftime('%s', ?)", (now, prev["at"])).fetchone()[0]
             if age is None or age < STATS_HEARTBEAT_S:
                 continue
         conn.execute(
-            "INSERT INTO interface_stats (device_id, name, at, input_errors, crc_errors, in_bytes, out_bytes) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (device_id, row["name"], now) + now_vals)
+            "INSERT INTO interface_stats (device_id, name, at, input_errors, crc_errors, in_bytes, out_bytes, src) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (device_id, row["name"], now) + now_vals + (row.get("src", "cli"),))
 
 
-def rates(samples):
+def rates(samples, top=None):
     """Bits per second between consecutive samples (oldest first): [(at, in_bps, out_bps)], one per sample after the
     first. A byte counter that went down (reload, clear counters) gives no rate for that step (None), never a
-    negative or a huge one."""
+    negative or a huge one. A rate above `top` (the port's speed) is a counter jump, not traffic."""
     out = []
     prev = None
     for s in samples:
         t = _epoch(s["at"])
-        if prev is not None and t is not None and prev[0] is not None and t > prev[0]:
+        if prev is not None and prev[3] == _src(s) and t is not None and prev[0] is not None and t > prev[0]:
             dt = t - prev[0]
             vals = []
             for i, field in enumerate(("in_bytes", "out_bytes")):
                 a, b = prev[1 + i], s[field]
-                vals.append(None if a is None or b is None or b < a else int((b - a) * 8 / dt))
+                bps = None if a is None or b is None or b < a else int((b - a) * 8 / dt)
+                vals.append(None if bps is not None and top and bps > top * 1.05 else bps)
             out.append((s["at"], vals[0], vals[1]))
-        prev = (t, s["in_bytes"], s["out_bytes"])
+        prev = (t, s["in_bytes"], s["out_bytes"], _src(s))
     return out
 
 
@@ -641,7 +691,10 @@ def growth(samples, field):
     A decrease means the counters were reset by a reload; it adds nothing."""
     total = 0
     prev = None
+    src = None
     for s in samples:
+        if src != _src(s):          # another collector's counters: start again
+            prev, src = None, _src(s)
         v = s[field]
         if v is None:
             continue

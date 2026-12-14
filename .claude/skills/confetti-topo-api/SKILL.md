@@ -86,7 +86,7 @@ those two columns to NULL, so its neighbors become ghosts again.
 `GET /api/lldp/unknown` (each row has `same_name: [{id, hostname}]`, a hint only, constraint 48); `POST /api/lldp/adopt {ip, hostname?}` adds one with polling OFF (`enabled=0`).
 The page `/changes?from=<ms>&to=<ms>` shows only the events in that time (browser filter, no API parameter).
 
-**Topology:** `GET /api/topology?layer=lldp|bgp|ospf|ipsec|default|connected[,..]` (`topology.LAYERS`; vis.js `{nodes, edges}`; each edge has `details`, one report per end that saw it; no `layer` = all six),
+**Topology:** `GET /api/topology?layer=lldp|bgp|ospf|ipsec|default|connected[,..]` (`topology.LAYERS`; vis.js `{nodes, edges}`; each edge has `details`, one report per end that saw it; `traffic` (only with a fresh rate) lists per port `{device_id, node, device, port, in_bps, out_bps, speed_bps, shared}`; no `layer` = all six),
 `PUT` / `DELETE /api/topology/positions` (saved node places; nodes carry `x`/`y` when saved, and the response
 also has `positions` {node_id: {x, y}}, including the page-only `group:dev:<id>`, and `as_status`
 {AS: {ebgp, down, devices, devices_down, state `ok`/`degraded`/`down`}}, constraint 50),
@@ -108,7 +108,7 @@ load/memory/disk/uptime) — both never 500; every check degrades to `null`/`"un
 claims due devices, marks them `running`, and runs the platform's tasks, each committing its own transaction.
 IOS over one SSH session: `version`, `interfaces`, `lldp`, `bgp`, `ospf`, `routes`, `vpn`, `config`, and on
 switches `vlans`, `trunks`, `stp`, `mac`. PAN-OS over the XML API: the first seven. SNMP: `version`,
-`interfaces`. A `confetti_node` (`hub_api`, asked through its hub): `version`, `interfaces`, `lldp`. Rows a
+`interfaces`, `lldp`. A `confetti_node` (`hub_api`, asked through its hub): `version`, `interfaces`, `lldp`. Rows a
 *successful* task no longer sees are deleted; a failed task changes nothing. IOS `% Invalid input` to `vpn` is
 `unsupported`: left out of scheduled polls for `TOPO_UNSUPPORTED_RECHECK_H` hours (24, 0 = never left out). `running` is released in a
 `finally` and reset at startup. The claim query takes `role != 'node' OR platform = 'confetti_node'`. Success:

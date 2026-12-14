@@ -50,7 +50,7 @@ td.poll-err { color: var(--red); }
                 <button type="submit">Add</button>
                 <label title="With the hostname left empty, use the name the device reports when polled"><input type="checkbox" name="hostname_auto" checked autocomplete="off"> Set hostname from poll</label>
                 <label title="Poll with SSH as cisco_ios. Credentials: the device's own, then Settings, then env"><input type="checkbox" name="poll_ssh" autocomplete="off"> Poll SSH</label>
-                <label title="Poll with SNMP (version and interfaces). With Poll SSH, SNMP fills only what SSH did not answer"><input type="checkbox" name="poll_snmp" autocomplete="off"> Poll SNMP</label>
+                <label title="Poll with SNMP (version, interfaces, LLDP). With Poll SSH, SNMP fills only what SSH did not answer"><input type="checkbox" name="poll_snmp" autocomplete="off"> Poll SNMP</label>
             </form>
             <div class="msg" id="add-msg"></div>
             <div class="hint" style="margin-top:12px">Or discover several</div>

@@ -537,7 +537,7 @@ function drawTraffic() {
         .then(function (r) { return r.json(); }).then(function (rows) {
             var pts = rows.filter(function (s) { return s.in_bps !== null || s.out_bps !== null; });
             if (pts.length < 2) {
-                box.innerHTML = '<div class="empty">not enough samples yet: the graph needs two polls with byte counters (IOS devices)</div>';
+                box.innerHTML = '<div class="empty">not enough samples yet: the graph needs two polls with byte counters (IOS over SSH, or SNMP)</div>';
                 return;
             }
             var W = 800, H = 200, L = 64, R = 10, T = 10, B = 22;

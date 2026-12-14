@@ -867,8 +867,8 @@ def _():
     need(set(core) >= {"version", "interfaces", "lldp", "bgp", "ospf", "routes"}, "IOS lost a core task: %r" % (ios_tasks,), p)
     for name, plat in platforms.PLATFORMS.items():
         if plat["transport"] == "snmp":
-            # SNMP asks version and interfaces only, through net-snmp's get and walk: no CLI.
-            need(tuple(plat["tasks"]) == ("version", "interfaces"), "%s tasks are %r" % (name, plat.get("tasks")), p)
+            # SNMP asks version, interfaces and LLDP only, through net-snmp's get and walk: no CLI.
+            need(tuple(plat["tasks"]) == ("version", "interfaces", "lldp"), "%s tasks are %r" % (name, plat.get("tasks")), p)
             need("commands" not in plat, "%s: an SNMP platform has no CLI commands" % name, p)
             continue
         if plat["transport"] == "hub_api":
@@ -3958,7 +3958,7 @@ def _():
 
     geo = os.path.join(ROOT, "topo", "static", "mapgeo.js")
     script = "const { combineLinks } = require(%s);\n" % json.dumps(geo)
-    script += "".join(fn(n) for n in ("combineOn", "protocolName", "protocolList", "combinedEdge")) + r"""
+    script += "".join(fn(n) for n in ("combineOn", "protocolName", "protocolList", "layerColors", "protocolTags", "combinedEdge")) + r"""
 const bad = [];
 function e(id, from, to, layer, more) { return Object.assign({ id: id, from: from, to: to, layer: layer, up: true }, more || {}); }
 const links = [e('a', 'dev:1', 'dev:2', 'lldp', { up: null }), e('b', 'dev:2', 'dev:1', 'bgp', { bgp_type: 'ibgp' }),
@@ -3971,6 +3971,9 @@ if (groups.length !== 1 || ids(groups[0]) !== 'a,b,f,g') { bad.push('one line fo
 if (ids(out.kept) !== 'c,d,h,i') { bad.push('down, flapping and single links keep their own line: ' + ids(out.kept)); }
 var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, combinedMembers = {}, compare = false, on = 'active';
 function cmpOn() { return compare; }
+function trafficOn() { return false; }
+var restLabels = {}, focus = null, treeCrowded = false;
+function focusId() { return focus; }
 const document = { getElementById: () => ({ className: on }) };
 function themeColor(name) { return name; }
 function lineScale() { return 1; }
@@ -3983,9 +3986,15 @@ compare = false; on = '';
 if (combineOn()) { bad.push('the switched-off button must not combine'); }
 let line = combinedEdge('k', groups[0]);
 if (line.color.color !== '--text-dim' || line.dashes !== false) { bad.push('a combined line is solid and neutral, never the look of a down or flapping link'); }
-if (lldpLabels['combined|k'] !== 'LLDP, iBGP, subnet x2' || line.mapLabel !== '') { bad.push('the protocols show on hover only: ' + lldpLabels['combined|k']); }
-hoveredEdge = 'combined|k';
-if (combinedEdge('k', groups[0]).mapLabel !== 'LLDP, iBGP, subnet x2') { bad.push('pointing at the line must show the protocols'); }
+const tags = 'LLDP  iBGP  NET x2';
+if (line.mapLabel !== tags || line.tagText !== tags || lldpLabels['combined|k'] !== undefined) { bad.push('the tags show at rest: ' + line.mapLabel); }
+if (line.tags.map((t) => t.colour).join() !== '--cyan,--yellow,--orange') { bad.push('each tag has its own link colour: ' + line.tags.map((t) => t.colour)); }
+for (const quiet of [() => { labelMode = 'hover'; }, () => { focus = 'dev:1'; }, () => { treeCrowded = true; }]) {
+  labelMode = 'default'; focus = null; treeCrowded = false; hoveredEdge = null; quiet();
+  if (combinedEdge('k', groups[0]).mapLabel !== '' || lldpLabels['combined|k'] !== tags) { bad.push('quiet labels: the tags wait for the pointer'); }
+  hoveredEdge = 'combined|k';
+  if (combinedEdge('k', groups[0]).mapLabel !== tags) { bad.push('pointing at the line must show the tags'); }
+}
 labelMode = 'off';
 if (combinedEdge('k', groups[0]).mapLabel !== '' || lldpLabels['combined|k'] !== undefined) { bad.push('Labels Off hides the protocols'); }
 console.log(JSON.stringify(bad));
@@ -4020,7 +4029,7 @@ def _page_node(names, body, tmp_name, geo_names=()):
     geo = os.path.join(ROOT, "topo", "static", "mapgeo.js")
     script = "const geo = require(%s);\n" % json.dumps(geo)
     script += "".join("const %s = geo.%s || (() => { throw new Error('missing: %s'); });\n" % (g, g, g) for g in geo_names)
-    script += "const bad = [];\n" + "".join(fn(n) for n in names) + body + "\nconsole.log(JSON.stringify(bad));\n"
+    script += "const bad = [];\nfunction trafficOn() { return false; }\n" + "".join(fn(n) for n in names) + body + "\nconsole.log(JSON.stringify(bad));\n"
     tmp = os.path.join(TMP, tmp_name)
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(script)
@@ -4158,7 +4167,7 @@ if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.st
 def _():
     # Constraint 55.
     page, p = _page_node(("edgeLabel", "linkRank", "linkProblem", "linksByState", "sameEnds", "linkAgain", "cardBusy", "keepClear"), r"""
-var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, focus = null, CARD_CLEAR = 140, treeCrowded = false;
+var labelMode = 'default', hoveredEdge = null, selectedLink = null, lldpLabels = {}, restLabels = {}, focus = null, CARD_CLEAR = 140, treeCrowded = false;
 function edgeKey(e) { return [e.from, e.to, e.layer, e.label].join('|'); }
 function focusId() { return focus; }
 const e = (layer, label, more) => Object.assign({ from: 'dev:1', to: 'dev:2', layer: layer, label: label, up: true }, more || {});
@@ -4216,7 +4225,9 @@ if (moves.length !== 1 || !(moves[0].position.x < 0) || moves[0].scale !== undef
 @check("R74", "a big map's first view hides nothing that holds it together, and its site bundles and combined lines say what they are")
 def _():
     # Constraint 56.
-    page, p = _page_node(("bundleEdge", "combinedEdge", "protocolName", "protocolList"), r"""
+    page, p = _page_node(("bundleEdge", "combinedEdge", "protocolName", "protocolList", "layerColors", "protocolTags"), r"""
+function focusId() { return null; }
+var treeCrowded = false;
 const cutOffWithout = geo.cutOffWithout;
 const l = (from, to, layer) => ({ from: from, to: to, layer: layer, up: true });
 const start = ['lldp', 'bgp', 'ipsec'];
@@ -5169,7 +5180,7 @@ def _():
     from app.collectors import snmp
     asked = []
 
-    def answer(tool, community, version, host, *oids):
+    def answer(tool, community, version, host, *oids, **kw):
         asked.append((tool, community))
         if community != "second":
             raise snmp.SnmpError("SNMP request timed out")
@@ -5178,13 +5189,107 @@ def _():
     real_run, snmp._run = snmp._run, answer
     try:
         got = {r[0]: r[1] for r in snmp.run_tasks({"mgmt_ip": "192.0.2.3"}, {"snmp_community": "first, second"})}
-        need(got == {"version": True, "interfaces": True}, "the second community was not used: %r" % got, p)
-        need([c for t, c in asked if t == "snmpget"] == ["first", "second"], "tried %r" % asked[:3], p)
-        need({c for t, c in asked if t == "snmpwalk"} == {"second"}, "walks used the wrong community", p)
+        need(got == {"version": True, "interfaces": True, "lldp": False}, "the second community was not used: %r" % got, p)
+        need([c for t, c in asked if t == "snmpget"][:2] == ["first", "second"], "tried %r" % asked[:3], p)
+        need({c for t, c in asked if t.endswith("walk")} == {"second"}, "walks used the wrong community", p)
         got = [r[1] for r in snmp.run_tasks({"mgmt_ip": "192.0.2.3"}, {"snmp_community": "first,third"})]
-        need(got == [False, False], "no community answered, got %r" % got, p)
+        need(got == [False, False, False], "no community answered, got %r" % got, p)
     finally:
         snmp._run = real_run
+    conn.close()
+    return p
+
+
+@check("R87", "SNMP reads serial, model, interface details and LLDP neighbors; a device without the LLDP MIB deletes nothing")
+def _():
+    # Constraint 69. The fixtures have the shape of real walks, with made-up values.
+    p = []
+    from app.collectors import snmp
+    from app import pollerr
+    text = sample("snmp_extra.txt")
+    pairs = snmp.parse_pairs(text)
+    need(snmp.parse_entity(pairs, pairs, pairs) == ("FAKE0000001", "CSR1000V"), "entity: %r" % (snmp.parse_entity(pairs, pairs, pairs),), p)
+    rows = snmp.parse_lldp(pairs, pairs, pairs)
+    need(rows == [{"local_if": "Gi1", "remote_chassis": "0000.5e00.5301", "remote_port": "Gi0/7", "remote_sysname": "lab-sw-1",
+                   "remote_mgmt_ip": "192.0.2.2", "remote_descr": "Cisco IOS Software", "remote_port_descr": "uplink"},
+                  {"local_if": "Gi2", "remote_chassis": "0000.5e00.5302", "remote_port": "0000.5e00.5303",
+                   "remote_sysname": "lab-node-1", "remote_mgmt_ip": None, "remote_descr": None, "remote_port_descr": "eth0"}],
+         "lldp: %r" % rows, p)
+    walks = {c: pairs for c in (snmp.IF_DESCR, snmp.IF_ADMIN, snmp.IF_OPER, snmp.IF_MTU, snmp.IF_SPEED, snmp.IF_IN_ERRORS,
+                                snmp.IF_ALIAS, snmp.IP_IFINDEX, snmp.IP_MASK, snmp.IF_MAC, snmp.IF_HC_IN, snmp.IF_HC_OUT,
+                                snmp.IF_HIGH_SPEED, snmp.IF_DUPLEX, snmp.IF_CRC)}
+    got = snmp.parse_interfaces(walks)[0]
+    need([got[k] for k in ("mac", "in_bytes", "out_bytes", "speed", "duplex", "crc_errors")]
+         == ["0000.5e00.5310", 5000000000, 42, "1000Mb/s", "Full", 0], "interface: %r" % got, p)
+    for col in (snmp.IF_MAC, snmp.IF_HC_IN, snmp.IF_DUPLEX):
+        walks[col] = {}
+    got = snmp.parse_interfaces(walks)[0]
+    need(got["mac"] is None and got["in_bytes"] is None and got["duplex"] is None, "a missing column: %r" % got, p)
+
+    real = snmp._run
+    snmp._run = lambda *a, **k: ""                  # answers, but has no MIB at all
+    try:
+        res = {r[0]: r for r in snmp.run_tasks({"mgmt_ip": "192.0.2.1"}, {"snmp_community": "x"})}
+        need(not res["lldp"][1] and res["lldp"][3].startswith(pollerr.UNSUPPORTED), "no LLDP MIB: %r" % (res["lldp"],), p)
+    finally:
+        snmp._run = real
+    return p
+
+
+@check("R88", "SNMP rates come from two readings of the same counters; a link shows the rate of its port")
+def _():
+    # Constraint 70. RFC 2863: octets * 8 / time; a discontinuity or restart gives no rate.
+    p = []
+    m, conn = fresh_db()
+    from app import topology
+    from app.collectors import ssh
+    did = add_device(conn, "192.0.2.1", "a")
+    base = dict(name="GigabitEthernet1", description="", ip=None, prefix_len=None, network=None, admin_status="up",
+                oper_status="up", speed="1000Mb/s", duplex=None, mtu=None, input_errors=0, crc_errors=0)
+    at = [0]
+
+    def poll(ticks, inb, outb, src="snmp", disc="0"):
+        at[0] += 1
+        row = dict(base, in_bytes=inb, out_bytes=outb)
+        if src == "snmp":
+            row.update(src=src, ticks=ticks, discontinuity=disc)
+        ssh._apply_interfaces(conn, did, [row], "2026-01-01 00:%02d:00" % at[0])
+        conn.commit()
+        return tuple(conn.execute("SELECT in_bps, out_bps FROM interfaces WHERE device_id = ?", (did,)).fetchone())
+
+    need(poll(1000, 1000, 1000) == (None, None), "one reading gave a rate", p)
+    need(poll(11000, 1000 + 1250000, 1000 + 2500000) == (100000, 200000), "100 s of octets", p)
+    need(poll(12000, 9999999, 9999999) == (100000, 200000), "10 s later: the last rate should stay", p)
+    need(poll(21000, 1000 + 2500000, 1000 + 5000000) == (100000, 200000), "the short reading moved the baseline", p)
+    need(poll(500, 5000000, 6000000) == (None, None), "a restart (uptime fell) gave a rate", p)
+    need(poll(10500, 6250000, 7250000) == (100000, 100000), "after a restart", p)
+    need(poll(20500, 100, 100) == (None, None), "a smaller counter gave a rate", p)
+    need(poll(30500, 200, 200, disc="25000") == (None, None), "a counter discontinuity gave a rate", p)
+    need(poll(40500, 10 ** 14, 10 ** 14, disc="25000") == (None, None), "faster than the port was shown", p)
+    poll(None, 5 * 10 ** 14, 1, src="cli")
+    need(poll(50500, 6 * 10 ** 14, 2, disc="25000") == (None, None), "a rate across two collectors", p)
+    rows = conn.execute("SELECT at, in_bytes, out_bytes, input_errors, crc_errors, src FROM interface_stats ORDER BY id").fetchall()
+    rates = ssh.rates(rows)
+    need(not {r[0][-5:] for r in rates} & {"10:00", "11:00"}, "the graph mixes collectors: %r" % rates[-2:], p)
+    need(ssh.rates(rows, 10 ** 9)[-1][1:] == (None, None), "the graph shows a rate above the port speed", p)
+    mixed = [{"input_errors": 5, "src": "cli"}, {"input_errors": 900, "src": "snmp"}, {"input_errors": 903, "src": "snmp"}]
+
+    class Row(dict):
+        pass
+    need(ssh.growth([Row(r) for r in mixed], "input_errors") == 3, "error growth counted a change of collector", p)
+
+    other = add_device(conn, "192.0.2.2", "b")
+    _put_lldp(conn, did, "Gi1", "b", "Gi9", remote_id=other)
+    conn.execute("UPDATE interfaces SET in_bps = 5000, out_bps = 7000, last_seen = datetime('now')")
+    edge = [e for e in topology.build(conn)["edges"] if e["layer"] == "lldp"][0]
+    need([(t["port"], t["in_bps"], t["out_bps"], t["speed_bps"], t["shared"]) for t in edge.get("traffic", [])]
+         == [("GigabitEthernet1", 5000, 7000, 10 ** 9, False)] and "ports" not in edge, "link traffic: %r" % edge, p)
+    _put_lldp(conn, did, "Gi1", "c", "Gi8")
+    need(all(t["shared"] for e in topology.build(conn)["edges"] for t in e.get("traffic", [])), "a port with two neighbors is shared", p)
+    conn.execute("UPDATE interfaces SET last_seen = datetime('now', '-1 day')")
+    need(not any("traffic" in e for e in topology.build(conn)["edges"]), "an old rate was shown", p)
+    need([topology.speed_bps(x) for x in ("100Mbps", "10Gb/s", "10000 bps", "auto", None)]
+         == [10 ** 8, 10 ** 10, 10000, None, None], "speed text", p)
     conn.close()
     return p
 

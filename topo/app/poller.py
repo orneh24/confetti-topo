@@ -301,7 +301,7 @@ def _poll_device(device_id, force=False):
                 if ok and not answered:
                     any_ok = True
                     keep(task, ok, error, received)
-                elif answered and not ok:
+                elif answered and not ok and not (error or "").startswith(pollerr.UNSUPPORTED):
                     # The task stays ok; the SNMP fault shows in the Why column of the device page.
                     conn.execute("UPDATE task_status SET error = ? WHERE device_id = ? AND task = ?",
                                  (error or "SNMP failed", device_id, task))

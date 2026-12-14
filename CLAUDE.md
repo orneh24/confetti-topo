@@ -103,7 +103,7 @@ availability is unverified (same caution as confetti-traffic CLAUDE.md constrain
 real IOS-XE 17.3 CSR1000v and a 15.4 router; see constraint 3 for command-name gotchas found that way.
 
 `app/platforms.py` maps a device's `platform` to its transport, commands and parsers: `cisco_ios` / `cisco_xe`
-(SSH), `paloalto_panos` (XML API) and `snmp` (net-snmp `snmpget` / `snmpwalk`, v1 and v2c, `version` and `interfaces`
+(SSH), `paloalto_panos` (XML API) and `snmp` (net-snmp `snmpget` / `snmpbulkwalk`, v1 and v2c, `version`, `interfaces` and `lldp`
 only, no CLI; `collectors/snmp.py`; a community field may be a comma separated list, the first that answers is used). An unknown platform falls back to the IOS entry. Junos is planned, not
 started.
 
@@ -282,7 +282,7 @@ These came over on 2026-11-21 as the same code, `BUTLER_*` renamed to `TOPO_*`.
   stored as `interfaces.in_bps` / `out_bps`, and the byte counters, sampled into `interface_stats.in_bytes` / `out_bytes` by the same
   on-change + hourly rule. `ssh.rates()` turns two samples into bits per second; a counter that went down gives no rate (a gap), never a
   negative. The device page shows the rate per interface and a "graph" link opens an SVG chart (`/api/devices/<id>/interface-stats`,
-  6 h / 24 h / 7 days). IOS only (PAN-OS and SNMP leave them empty). No new device command.
+  6 h / 24 h / 7 days). IOS over SSH, or SNMP (constraint 70; PAN-OS over its XML API has none). No new device command.
 
 ### Added 2026-11-22
 
@@ -886,7 +886,9 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     map with no saved choice, constraint 56)
     draws one line for the links between the same two nodes that have no problem. A link that is down or flapping keeps
     its own line, also in a site bundle. The combined line is solid and neutral and never says its links are up (a cable,
-    subnet or default route reports no such state). Its protocols show on hover or selection (not with Labels Off), a
+    subnet or default route reports no such state). Its label is one tag per kind of link (a mark in the link's colour and
+    a short word: VPN, DEF, NET), shown at rest except where other labels are quiet too (Hover only, a selected device, a
+    crowded tree; none with Labels Off) and drawn larger when zoomed out, like bundle counts; a
     click lists each link with a way to its own card (notes stay per link), and Compare never combines. Checked by R71.
 
 54. **A layout keeps a branch together and gets links out of the way without moving what the viewer placed.** A tree row follows
@@ -977,6 +979,18 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     sysName is cut at the first dot so the hostname matches the CLI's, and a poll that reports no interface MAC keeps the stored one. The Add form's Poll SSH / Poll SNMP set `cisco_ios` / `snmp`, both = `cisco_ios`
     plus `also_snmp`. Checked by R86.
 
+69. **SNMP data a device does not have is left empty, and never deletes.** Serial / model come from the ENTITY-MIB chassis; MAC,
+    byte counters, speed, duplex and CRC are optional columns. LLDP is the `lldp` task: a device with no LLDP local port table
+    answers "not supported" (rows kept), an empty remote table is a real answer. Checked by R87.
+
+70. **An SNMP rate is two readings of the same counters, and a link's traffic is its port's.** `ssh._snmp_rates`: octets * 8 over the
+    device's own sysUpTime (64-bit counters; 32-bit only up to 20 Mb/s; v1 has no 64-bit), no rate across a restart, counter
+    discontinuity, smaller counter or above the port speed, and a gap under 30 s keeps the last rate. SNMP and CLI counters are
+    never subtracted from each other (`clear counters` leaves SNMP's alone): `counter_base`, `interface_stats.src`. `/api/topology`
+    gives `edges[].traffic` from fresh `in_bps` / `out_bps`, marked `shared` when the port has several LLDP neighbors; the map's
+    **Traffic** toggle (`confetti-topo-traffic`, off) labels only links whose port is not shared (drawn larger when zoomed
+    out), a shared total is on the link card. Not on History or Compare. Checked by R88.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -1004,7 +1018,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); the next constraint (69) takes `R87`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); R87 and R88 are constraints 69 and 70 (SNMP data and rates, link traffic); the next constraint (71) takes `R89`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

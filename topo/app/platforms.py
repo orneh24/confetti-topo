@@ -9,7 +9,7 @@ here plus its parsers (Junos is planned, see docs/ROADMAP.md).
 Status of each platform:
   cisco_ios / cisco_xe  verified against real IOS-XE 17.3 and 15.4 hardware
   paloalto_panos        XML API (transport "xml_api"); fixtures captured from a real PA-VM, PAN-OS 11.1
-  snmp                  SNMP v1/v2c via net-snmp, version + interfaces only
+  snmp                  SNMP v1/v2c via net-snmp, version, interfaces and LLDP only
 
 An unknown platform string falls back to the IOS entry (netmiko is still given
 the platform string as its device_type).
@@ -94,8 +94,8 @@ PANOS = {
     "vpn_flow_command": "<show><vpn><flow><tunnel-id>%d</tunnel-id></flow></vpn></show>",
 }
 
-# SNMP v1/v2c via net-snmp (collectors/snmp.py): version + interfaces only.
-SNMP = {"transport": "snmp", "tasks": ("version", "interfaces")}
+# SNMP v1/v2c via net-snmp (collectors/snmp.py): version, interfaces and LLDP neighbors only.
+SNMP = {"transport": "snmp", "tasks": ("version", "interfaces", "lldp")}
 
 # A Confetti Traffic node, asked through its hub (collectors/hub.py): version, interfaces, lldp and routes, nothing sent to the node.
 CONFETTI_NODE = {"transport": "hub_api", "tasks": ("version", "interfaces", "lldp", "routes")}

@@ -124,7 +124,8 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     <button class="active" id="icons-btn" aria-pressed="true" onclick="toggleIcons(this)" title="Draw devices as icons with a vendor mark. Off: plain boxes for every device">Device icons</button>
     <button class="active" id="vendor-btn" aria-pressed="true" onclick="toggleVendor(this)" title="Show the vendor mark and name beside each device icon">Vendor icons</button>
     <button class="active" id="as-btn" aria-pressed="true" onclick="toggleAsAreas(this)" title="Draw a box around the routers of each BGP AS (needs BGP shown)">AS areas</button>
-    <button id="combine-btn" aria-pressed="false" onclick="toggleCombine(this)" title="One line for the healthy links between the same two nodes. Point at it for the protocols, click it for the links. A link that is down or flapping keeps its own line. Only this browser remembers it">Combine links</button>
+    <button id="combine-btn" aria-pressed="false" onclick="toggleCombine(this)" title="One line for the healthy links between the same two nodes, tagged with each kind of link it holds. Click it for the links. A link that is down or flapping keeps its own line. Only this browser remembers it">Combine links</button>
+    <button id="traffic-btn" aria-pressed="false" onclick="toggleTraffic(this)" title="Show the traffic on each link that has a port of its own (the larger of in and out, and its share of the port speed). Click a link for both directions and for shared ports">Traffic</button>
     <button id="changed-btn" aria-pressed="false" onclick="toggleChanged(this)" title="Glow around devices that had a change event in the last 24 hours">Changed 24h</button>
     <label class="hist-label" title="How thick the connector lines are drawn. Only this browser remembers it">Lines
         <select id="width-sel" onchange="setLineWidth(this.value)"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
@@ -227,7 +228,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="row"><span class="ln" style="border-color:var(--pink);border-top-width:3px"></span>IPsec VPN tunnel</div>
         <div class="row"><span class="ln" style="border-color:var(--green)"></span>Default route: arrow points at the next hop's device</div>
         <div class="row"><span class="ln" style="border-color:var(--orange)"></span>Connected: devices with an address in the same subnet (3 or more meet at a small subnet dot)</div>
-        <div class="row"><span class="ln" style="border-color:var(--text-dim);border-top-width:3px"></span>Combine links: several links between the same two nodes with no problem reported. Point at it for the protocols, click it for each link</div>
+        <div class="row"><span class="ln" style="border-color:var(--text-dim);border-top-width:3px"></span>Combine links: several links between the same two nodes with no problem reported. The tags on it name each kind (VPN, DEF default route, NET same subnet) in its colour; click it for each link</div>
         <div class="row"><span class="ln" style="border-color:var(--yellow);border-top-style:dotted"></span>BGP session that is flapping (went down and up again several times in the last hour)</div>
         <div class="row"><span class="ln" style="border-color:var(--red);border-top-style:dashed"></span>BGP/OSPF session that is not Established / FULL, an IPsec tunnel that is down, or a cable or subnet port that is down</div>
         <div class="row"><span class="ln" style="border-color:var(--cyan);border-top-width:2px;opacity:0.4"></span>Faded thin line (any colour): a link to an unknown node. Pointing at or selecting a node shows its links in full</div>
@@ -393,20 +394,54 @@ var restLabels = {};   // link id -> what it says while not pointed at (a bundle
 var LABEL_KEY = 'confetti-topo-label-mode';
 var labelMode = 'default';
 
+// Traffic on links: the rate of the port a link leaves through (edge.traffic from /api/topology). A rate is the whole
+// port's: a port with several neighbors would repeat one total on each link, so only the link card shows it.
+var TRAFFIC_KEY = 'confetti-topo-traffic';
+function trafficOn() { return !readOnlyView() && document.getElementById('traffic-btn').className === 'active'; }
+function toggleTraffic(btn) {
+    setLayerButton(btn, btn.className !== 'active');
+    try { localStorage.setItem(TRAFFIC_KEY, btn.className === 'active' ? '1' : '0'); } catch (e) { /* not remembered */ }
+    load();
+}
+function fmtRate(bps) {
+    if (bps === null || bps === undefined) { return '?'; }
+    var unit = ['b/s', 'kb/s', 'Mb/s', 'Gb/s'], i = 0;
+    while (bps >= 999.5 && i < 3) { bps /= 1000; i++; }
+    return (i && bps < 10 ? bps.toFixed(1) : Math.round(bps)) + ' ' + unit[i];
+}
+function share(bps, speed) {
+    if (bps === null || bps === undefined || !speed) { return ''; }
+    var pct = 100 * bps / speed;
+    return pct < 1 ? '' : Math.round(pct) + '%';
+}
+// One text for the links given (a combined line has several): its busiest direction.
+function trafficText(list) {
+    var ends = [];
+    list.forEach(function (e) { ends = ends.concat(e.traffic || []); });
+    var t = ends.filter(function (x) { return !x.shared; })[0];
+    if (!t) { return ''; }
+    var bps = Math.max(t.in_bps || 0, t.out_bps || 0), pct = share(bps, t.speed_bps);
+    return fmtRate(bps) + (pct ? ' ' + pct : '');
+}
+
 function edgeLabel(e) {
     var id = edgeKey(e);
     var text = e.label + (e.flapping && e.layer === 'bgp' ? ' FLAPPING' : '');
     delete lldpLabels[id];   // set again below when this label shows only on hover or selection
+    delete restLabels[id];
     if (labelMode === 'off') { return ''; }
+    var rate = trafficOn() ? trafficText([e]) : '';
     var group = e.to.indexOf('group:') === 0;
     var hoverOnly = labelMode === 'hover' ? !group : ((e.layer === 'lldp' || e.layer === 'connected' || e.layer === 'default') && !group);
     // With a device selected, its healthy links say nothing until pointed at: "established" eight times hides the one down.
     var focus = focusId();
     if (focus && !group && e.up !== false && !e.flapping && (e.from === focus || e.to === focus)) { hoverOnly = true; }
     if (treeCrowded && !group && e.up !== false && !e.flapping) { hoverOnly = true; }
+    if (rate) { text += ' | ' + rate; }
     if (!hoverOnly) { return text; }
     lldpLabels[id] = text;
-    return (id === hoveredEdge || id === selectedLink) ? text : '';
+    if (rate) { restLabels[id] = rate; }   // the rate stays on the line, the rest shows when pointed at
+    return (id === hoveredEdge || id === selectedLink) ? text : rate;
 }
 
 function updateLldpLabels() {
@@ -445,9 +480,12 @@ function downDashes() {
     var root = document.documentElement;
     return root.getAttribute('data-layout') === 'msdos' && root.getAttribute('data-variant') !== 'green' ? [12, 6] : true;
 }
+function layerColors() {
+    return { lldp: themeColor('--cyan'), bgp: themeColor('--yellow'), ospf: themeColor('--blue'),
+             ipsec: themeColor('--pink'), default: themeColor('--green'), connected: themeColor('--orange') };
+}
 function toVisEdges(edges) {
-    var LAYER_COLOR = { lldp: themeColor('--cyan'), bgp: themeColor('--yellow'), ospf: themeColor('--blue'),
-                        ipsec: themeColor('--pink'), default: themeColor('--green'), connected: themeColor('--orange') };
+    var LAYER_COLOR = layerColors();
     // By site with "Bundle site links": the links between two sites become one line each (a session that is down, a link of
     // the selected device and a bundle clicked open stay as they are). One link between two sites is not worth a bundle.
     var bundles = {};
@@ -488,6 +526,7 @@ function toVisEdges(edges) {
             layer: e.layer,
             label: '',                  // the page draws link labels itself (drawLinkLabels), so they can keep apart
             mapLabel: edgeLabel(e),
+            rated: trafficOn() && !!trafficText([e]),   // a label with a rate grows when zoomed out
             // A BGP/OSPF session that is not Established/FULL is drawn red and dashed.
             // A BGP session that keeps going down and up (flapping) is thick, yellow and dotted.
             color: {
@@ -627,12 +666,15 @@ function layoutLabels(ctx) {
         if (!e.mapLabel || !pos[e.from] || !pos[e.to]) { return; }
         var bundle = String(e.id).indexOf('bundle|') === 0;
         var big = !bundle && bigLabel(e.id, e.from, e.to);
-        var size = bundle ? wantedSize(12) : (big ? wantedSize(10) : 10);
+        // Tags and traffic rates grow like names and bundle counts, so a fitted map still says them.
+        var tagsShown = !!e.tags && e.mapLabel === e.tagText;
+        var size = bundle ? wantedSize(12) : (big || tagsShown || e.rated ? wantedSize(10) : 10);
         if (size * scale < LABEL_MIN_PX) { return; }   // too small to read: left out, as vis did
         var alpha = e.color && e.color.opacity !== undefined ? Math.min(1, e.color.opacity / (e.faint || 1)) : 1;
         items.push({ id: String(e.id), e: e, size: size, big: big, max: bundle || big ? 9 * size : 0,
                      alpha: alpha, colour: e.color && e.color.color });
         key += [e.id, e.mapLabel, size, big, alpha, e.color && e.color.color, e.smooth && e.smooth.roundness].join(' ') + ';';
+        if (e.tags) { key += e.tags.map(function (t) { return t.colour; }).join(' ') + ';'; }
     });
     var tags = nameTags(ctx, pos);
     tags.forEach(function (t) { key += [t.id, t.lines[0], t.size, t.rank].join(' ') + ';'; });
@@ -644,8 +686,13 @@ function layoutLabels(ctx) {
     items.sort(function (a, b) { return (b.big - a.big) || (b.alpha - a.alpha) || (a.id < b.id ? -1 : 1); });
     items.forEach(function (it) {
         ctx.font = it.size + LABEL_FACE;
-        it.lines = wrapText(ctx, it.e.mapLabel, it.max);
-        it.w = Math.max.apply(null, it.lines.map(function (l) { return ctx.measureText(l).width; })) + 2 * LABEL_PAD + LABEL_PAD;
+        // A combined line's tags stand in one row, each with its own mark; a rate alone is a plain label.
+        it.tags = it.e.tags && it.e.mapLabel === it.e.tagText ? it.e.tags.map(function (t) {
+            return { text: t.text, colour: t.colour, w: ctx.measureText(t.text).width + (t.colour ? 3 : 2) * LABEL_PAD };
+        }) : null;
+        it.lines = it.tags ? [it.e.mapLabel] : wrapText(ctx, it.e.mapLabel, it.max);
+        it.w = it.tags ? it.tags.reduce(function (sum, t) { return sum + t.w; }, 0)
+                       : Math.max.apply(null, it.lines.map(function (l) { return ctx.measureText(l).width; })) + 2 * LABEL_PAD + LABEL_PAD;
         it.h = it.lines.length * (it.size + 2) + 2;
         var a = pos[it.e.from], b = pos[it.e.to];
         it.spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78].map(function (t) { return curvePoint(a, b, it.e.smooth, t); });
@@ -739,6 +786,17 @@ function drawLinkLabels(ctx) {
             ctx.fillText(it.lines[0], b.left + 1.5 * LABEL_PAD, b.top + it.h / 2);
             return;
         }
+        if (it.tags) {
+            var x = b.left;
+            ctx.font = it.size + LABEL_FACE;
+            it.tags.forEach(function (t) {
+                if (t.colour) { ctx.fillStyle = t.colour; ctx.fillRect(x, b.top, LABEL_PAD - 0.5, it.h); }
+                ctx.fillStyle = themeColor('--text');
+                ctx.fillText(t.text, x + (t.colour ? 2 : 1) * LABEL_PAD, b.top + it.h / 2);
+                x += t.w;
+            });
+            return;
+        }
         ctx.fillStyle = it.colour || themeColor('--text-dim');   // a mark in the line's colour: which line this label is for
         ctx.fillRect(b.left, b.top, LABEL_PAD - 0.5, it.h);
         ctx.fillStyle = themeColor('--text');
@@ -819,10 +877,34 @@ function protocolList(list) {
     });
     return names.map(function (n) { return count[n] > 1 ? n + ' x' + count[n] : n; }).join(', ');
 }
+// The tags on a combined line: one per kind of link it holds, a mark in that link's colour and a short word.
+function protocolTags(list) {
+    var colours = layerColors(), short = { ipsec: 'VPN', default: 'DEF', connected: 'NET' };
+    var order = ['lldp', 'bgp', 'ospf', 'ipsec', 'default', 'connected'], count = {}, tags = [];
+    list.slice().sort(function (a, b) { return order.indexOf(a.layer) - order.indexOf(b.layer); }).forEach(function (e) {
+        var name = short[e.layer] || protocolName(e);
+        if (!count[name]) { tags.push({ text: name, colour: e.bgp_type === 'ebgp' ? themeColor('--purple') : colours[e.layer] }); }
+        count[name] = (count[name] || 0) + 1;
+    });
+    tags.forEach(function (t) { if (count[t.text] > 1) { t.text += ' x' + count[t.text]; } });
+    return tags;
+}
 function combinedEdge(key, list) {
-    var id = 'combined|' + key, first = list[0], text = protocolList(list);
+    var id = 'combined|' + key, first = list[0], tags = protocolTags(list);
+    var rate = labelMode !== 'off' && trafficOn() ? trafficText(list) : '';
+    if (rate) { tags.push({ text: rate, colour: null }); }
+    var text = tags.map(function (t) { return t.text; }).join('  ');
     combinedMembers[id] = list;
-    if (labelMode !== 'off') { lldpLabels[id] = text; } else { delete lldpLabels[id]; }
+    // The tags show at rest, unless the other labels would be quiet here too (edgeLabel).
+    var focus = focusId(), quiet = labelMode === 'hover' || treeCrowded || (focus && (first.from === focus || first.to === focus));
+    delete lldpLabels[id];
+    delete restLabels[id];
+    var shown = labelMode === 'off' ? '' : text;
+    if (shown && quiet) {
+        lldpLabels[id] = text;
+        if (rate) { restLabels[id] = rate; }
+        shown = id === hoveredEdge || id === selectedLink ? text : rate;
+    }
     var width = 2.5 * lineScale();
     if (unknownLink(first.from, first.to)) { width = Math.max(0.5, width * 0.75); }
     // Default routes that all point the same way keep their arrow; two that point at each other have none to show.
@@ -831,7 +913,7 @@ function combinedEdge(key, list) {
     if (way) { first = way; }
     return {
         id: id, from: first.from, to: first.to, layer: 'combined',
-        label: '', mapLabel: labelMode !== 'off' && (id === hoveredEdge || id === selectedLink) ? text : '',
+        label: '', mapLabel: shown, tags: tags, tagText: text, rated: !!rate,
         color: { color: themeColor('--text-dim'), highlight: themeColor('--text'), hover: themeColor('--text'),
                  opacity: edgeOpacity(first.from, first.to) },
         length: first.to.indexOf('group:') === 0 ? 170 : (first.to.indexOf('ghost:') === 0 ? 230 : undefined),
@@ -3337,6 +3419,15 @@ function showLinkPanel(edgeId) {
     if (edge.bgp_type) { addRow(info, 'type', edge.bgp_type === 'ibgp' ? 'iBGP (same AS at both ends)' : 'eBGP (between different ASes)'); }
     if (edge.flapping) { addRow(info, 'flapping', 'yes: the session went down and up again several times in the last hour'); }
     addRow(info, 'label', edge.label);
+    if (!readOnlyView()) {
+        (edge.traffic || []).forEach(function (t) {
+            var speed = t.speed_bps ? ' of ' + fmtRate(t.speed_bps) : '';
+            var pin = share(t.in_bps, t.speed_bps), pout = share(t.out_bps, t.speed_bps);
+            addRow(info, 'traffic ' + t.device, t.port + ': in ' + fmtRate(t.in_bps) + (pin ? ' (' + pin + ')' : '') +
+                ', out ' + fmtRate(t.out_bps) + (pout ? ' (' + pout + ')' : '') + speed +
+                (t.shared ? '. The whole port: it has other neighbors too' : ''));
+        });
+    }
     if (cmpOn() && edge.cmp) { addRow(info, 'compare', edge.cmp + (edge.cmp === 'changed' ? ' (' + edge.cmpWhy + ')' : '')); }
     var actions = document.getElementById('lp-actions');
     actions.textContent = '';
@@ -3691,6 +3782,7 @@ try {
     setLayerButton(document.getElementById('as-btn'), asSaved === null ? layoutMode !== 'site' : asSaved !== '0');
 } catch (e) { /* shown */ }
 try { setLayerButton(document.getElementById('icons-btn'), localStorage.getItem(ICONS_ON_KEY) !== '0'); } catch (e) { /* shown */ }
+try { setLayerButton(document.getElementById('traffic-btn'), localStorage.getItem(TRAFFIC_KEY) === '1'); } catch (e) { /* off */ }
 try { setLayerButton(document.getElementById('unknown-btn'), localStorage.getItem(UNKNOWN_KEY) !== '1'); } catch (e) { /* shown */ }
 try { setLayerButton(document.getElementById('changed-btn'), localStorage.getItem(CHANGED_KEY) === '1'); } catch (e) { /* off */ }
 try { setLayerButton(document.getElementById('combine-btn'), localStorage.getItem(COMBINE_KEY) === '1'); } catch (e) { /* off */ }

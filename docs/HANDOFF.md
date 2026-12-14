@@ -1,5 +1,19 @@
 # confetti-topo — handoff
 
+## SNMP data, link traffic and combined-link tags (2026-12-14)
+
+Constraints 69 and 70, checks R87 and R88 (R71 extended, shown red without its change; R87 and R88 were not). New columns
+`interfaces.counter_base`, `interface_stats.src` (added in place).
+
+Changed: SNMP collects serial, model, interface MAC, byte counters, speed, duplex, CRC and LLDP; a Traffic toggle on the
+map; combined lines are tagged per kind of link; tags and rates grow when zoomed out.
+
+Real hardware (a copy of the dev database, lab devices): SNMP serial, model, MAC, speed, duplex and LLDP matched SSH; an
+SNMP rate was within 1.5 % of the switch's CLI byte counters. Chrome: Hierarchical, left to right, Free, By site (mock),
+Standard, Modern, Retro 95, Terminal.
+
+Not done: PAN-OS has no traffic (XML API has no counters); bundled site lines show no rate; a VM upgrade was not run.
+
 ## UX pass over all pages (2026-12-08)
 
 Commit `49380cd` (confetti-traffic `a5e588d` for the shared `confetti-links.js`), pushed to `main`. Browser only plus small

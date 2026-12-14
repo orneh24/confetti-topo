@@ -513,7 +513,7 @@ def api_device_interfaces(device_id):
     # Counter growth over the last 24h, from interface_stats samples.
     samples = {}
     for s in conn.execute(
-            """SELECT name, input_errors, crc_errors FROM interface_stats
+            """SELECT name, input_errors, crc_errors, src FROM interface_stats
                WHERE device_id = ? AND at >= datetime('now', '-1 day') ORDER BY id""", (device_id,)):
         samples.setdefault(s["name"], []).append(s)
     out = []

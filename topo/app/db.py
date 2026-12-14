@@ -510,6 +510,11 @@ def init_db():
     # 1 = ask over SNMP too; SNMP fills only what the platform's own collector did not answer.
     if "also_snmp" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
         db.execute("ALTER TABLE devices ADD COLUMN also_snmp INTEGER NOT NULL DEFAULT 0")
+    # Which collector read the counters (cli or snmp: their counters differ), and SNMP's last reading for the rate.
+    if "counter_base" not in [r[1] for r in db.execute("PRAGMA table_info(interfaces)")]:
+        db.execute("ALTER TABLE interfaces ADD COLUMN counter_base TEXT")
+    if "src" not in [r[1] for r in db.execute("PRAGMA table_info(interface_stats)")]:
+        db.execute("ALTER TABLE interface_stats ADD COLUMN src TEXT NOT NULL DEFAULT 'cli'")
     db.execute("CREATE INDEX IF NOT EXISTS idx_if_network ON interfaces(network)")
     db.commit()
     db.close()

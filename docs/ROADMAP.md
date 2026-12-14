@@ -46,18 +46,16 @@ The eight ideas from 2026-12-01 are built (see CLAUDE.md, constraints 58 and 59)
 - **PAN-OS** (XML API) is done and polled on a real PA-VM (11.1); to do: other versions, Panorama, more than the
   default virtual router, and LLDP rows that tell two neighbors with the same port name apart.
 - **Junos**, then others. Follow the `confetti-topo-add-platform` skill: real output first.
-- **SNMP for LLDP, topology and bandwidth usage**, for devices without SSH (today `snmp` reads only name, description and
-  interfaces): LLDP neighbors from LLDP-MIB, so they show as cables on the map; what else of the topology SNMP can give
-  (BGP4-MIB, OSPF-MIB, routes), to decide per MIB; traffic rates and graphs from IF-MIB `ifHCInOctets` / `ifHCOutOctets`.
-  Each needs real output from a device first.
+- **More topology over SNMP** (version, interfaces with traffic and LLDP are done): BGP4-MIB, OSPF-MIB and routes, to
+  decide per MIB. The lab routers answer little of BGP4-MIB and OSPF-MIB; each needs real output first.
 
 ## Operations
 - **Stream changes to stdout and logtail:** a method to send changes out as they happen. To decide first: what counts as a
   change (the `events` rows, or more), what "logtail" means here (the Logtail log service, or a log that another tool tails),
   and the line format. Send an event only after its transaction commits (`events.emit()` does not commit, constraint 11), a
   slow or failing receiver must not delay the poller, and no secrets may be in the output.
-- **Link load on the map:** colour or thicken an LLDP link by its port's traffic rate (the rates are stored since 2026-11-22, `interfaces.in_bps`).
-- **Traffic on PAN-OS:** byte counters from `<show><counter><interface>`; IOS only today (SNMP: see Platforms).
+- **Link load on the map:** the rate is written on the link (Traffic toggle); colouring or thickening by load is not done.
+- **Traffic on PAN-OS:** byte counters from `<show><counter><interface>`; today IOS over SSH and SNMP have rates, the PAN-OS XML API does not.
 - **Authentication, follow-up:** `TOPO_AUTH_TOKEN` gives one shared token (no users, no TLS). Per-user accounts and HTTPS would be next.
 - **vCenter import**: the API route is ported, it has no page and was never tested against a real vCenter.
 - **Docker version of the app:** a supported container release. A `container/Dockerfile` and `docker-compose.yml` already exist
