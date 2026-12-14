@@ -42,6 +42,7 @@
         <div class="section-body">
             <div id="device-body"><div class="kv"><span class="k">loading</span></div></div>
             <button id="poll-btn" onclick="pollNow()">Poll now</button>
+            <button id="identify-btn" onclick="identifyNow()" title="Guess what the device is from the web page on its management IP (GET only, no login)">Identify from web page</button>
             <span id="poll-msg" style="font-size:11px;margin-left:8px;"></span>
         </div>
     </div>
@@ -333,20 +334,44 @@ function kvState(k, word, text) {
     return '<div class="kv"><span class="k">' + esc(k) + '</span><span class="v">' + statePill(word, '', text) + '</span></div>';
 }
 
+// What the web page said (webident.py). Always worded as a guess.
+function webGuessText(g) {
+    var at = g.checked_at ? ', checked ' + fmtTime(g.checked_at) : '';
+    var page = g.url ? ' ' + g.url + (g.title ? ' ("' + g.title + '")' : '') : '';
+    if (g.product) { return g.product + ' - Guesstimate based on displayed web page' + page + at + (g.no_answer ? ', no answer the last time' : ''); }
+    return (g.url ? 'Unknown - the web page does not identify it:' + page : 'no web page answered') + at;
+}
+
+function identifyNow() {
+    var btn = document.getElementById('identify-btn');
+    btn.disabled = true;
+    btn.textContent = 'Reading the web page...';
+    fetch('/api/devices/' + deviceId + '/identify', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (res) {
+        if (res.error) { alert(res.error); }
+        return loadDevice();
+    }).catch(function () { alert('could not reach this server'); }).then(function () {
+        btn.disabled = false;
+        btn.textContent = 'Identify from web page';
+    });
+}
+
 function loadDevice() {
     return fetch('/api/devices/' + deviceId).then(function (r) {
         if (!r.ok) { throw new Error('not found'); }
         return r.json();
     }).then(function (d) {
         document.getElementById('page-title').textContent = d.hostname;
-        var body = kv('hostname', d.hostname) + kv('role', d.role === 'router' && d.device_type ? d.device_type : d.role) + kv('mgmt ip', d.mgmt_ip || '') +
-            kv('vendor', d.vendor) + kv('platform', d.platform) + kv('model', d.model || '') +
+        var g = d.web_guess || {}, mark = function (f) { return (g.filled || []).indexOf(f) >= 0 ? ' (guess)' : ''; };
+        var body = kv('hostname', d.hostname) + kv('role', (d.role === 'router' && d.device_type ? d.device_type : d.role) + mark('role')) + kv('mgmt ip', d.mgmt_ip || '') +
+            kv('vendor', d.vendor + mark('vendor')) + kv('platform', d.platform) + kv('model', d.model || '') +
+            (d.web_guess ? kv('web page', webGuessText(g)) : '') +
             kv('serial', d.serial || '') + kv('os version', d.os_version || '') +
             kv('site', d.site || '') + kv('key', d.key) + kv('enabled', d.enabled ? 'yes' : 'no') +
             kvState('ping', d.reachable === null || d.reachable === undefined ? 'not checked' : (d.reachable ? 'up' : 'down')) +
             kv('poll interval', d.poll_interval_s + 's') + kvState('poll state', d.poll_state === 'idle' ? (d.fail_count > 0 ? 'failing' : 'ok') : d.poll_state, d.poll_state === 'idle' && d.fail_count > 0 ? 'failing' : d.poll_state) +
             kv('fail count', d.fail_count) + (d.hub_info ? kv('hub says', d.hub_info) : '') + (d.last_poll_error ? kv('last poll error', d.last_poll_error) : '') + kv('first seen', fmtTime(d.first_seen)) + kv('last seen', fmtTime(d.last_seen));
         document.getElementById('device-body').innerHTML = body;
+        document.getElementById('poll-btn').disabled = isUnpolled(d);   // not polled: platform unknown, or a plain node
         fillEditForm(d);
         showTasks(d.tasks || []);
 

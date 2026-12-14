@@ -53,7 +53,8 @@ td.poll-err { color: var(--red); }
             <div class="hint" style="margin-top:12px">Or discover several</div>
             <form class="inline" id="sweep-form" style="margin-bottom:8px">
                 <input type="text" name="cidr" placeholder="CIDR, e.g. 10.0.0.0/24" style="width:220px">
-                <button type="submit">Sweep (SSH port scan)</button>
+                <label title="Also add hosts that could not be identified from their web page"><input type="checkbox" name="add_unknown" autocomplete="off"> Add unknown device types</label>
+                <button type="submit">Sweep (SSH and web ports)</button>
             </form>
             <form class="inline" id="confetti-form" style="margin-bottom:8px">
                 <input type="text" name="hub_url" placeholder="Confetti Traffic IP or URL" style="width:220px">
@@ -89,6 +90,7 @@ colPick.attach(document.getElementById('dev-table'), document.getElementById('de
 // A node is polled only when it came from a Confetti Traffic hub (platform confetti_node); any other node is not.
 function isUnpolled(d) { return d.platform === 'unknown' || (d.role === 'node' && d.platform !== 'confetti_node'); }
 // The stored role "router" is also the default, so show what the map draws (a switch, a firewall) in its place.
+function guessMark(d, f) { return d.web_guess && d.web_guess.filled.indexOf(f) >= 0 ? ' (guess)' : ''; }
 function shownRole(d) { return (d.role === 'router' || (d.role === 'unknown' && d.device_type !== 'host')) && d.device_type ? d.device_type : d.role; }
 
 function esc(s) {
@@ -282,14 +284,14 @@ function renderDevices(fresh) {
             (grouped && foldedSites[d.site || ''] ? ' class="grp-hidden"' : '') + '>' +
             '<td><a href="/devices/' + d.id + '">' + esc(d.hostname) + '</a></td>' +
             '<td>' + pollResultIcon(d) + '<span class="pill ' + pollCls + '">' + esc(isUnpolled(d) ? 'not polled' : d.poll_state) + '</span></td>' +
-            '<td>' + esc(shownRole(d)) + '</td>' +
+            '<td>' + esc(shownRole(d) + guessMark(d, 'role')) + '</td>' +
             '<td>' + esc(d.mgmt_ip || '') + '</td>' +
             '<td>' + esc(d.site || '') + '</td>' +
             '<td>' + esc(d.key) + '</td>' +
             '<td>' + pingCell(d.reachable) + '</td>' +
             '<td>' + driftCell(d) + '</td>' +
             '<td data-sort="' + attr(d.last_seen || '') + '">' + timeAgo(d.last_seen) + '</td>' +
-            '<td>' + esc(d.vendor || '') + '</td><td>' + esc(d.model || '') + '</td><td>' + esc(d.os_version || '') + '</td>' +
+            '<td>' + esc((d.vendor || '') + guessMark(d, 'vendor')) + '</td><td>' + esc(d.model || '') + '</td><td>' + esc(d.os_version || '') + '</td>' +
             '<td>' + esc(d.platform || '') + '</td><td>' + esc(d.serial || '') + '</td>' +
             '<td class="poll-err" title="' + ctxMenu.attr(d.fail_count > 0 ? d.last_poll_error || '' : '') + '">' +
             (!isUnpolled(d) && d.fail_count > 0 && d.last_poll_error ? esc(d.last_poll_error.split('. ')[0])
@@ -409,7 +411,11 @@ function runDiscover(url, body, label) {
         if (result.ok) {
             var n = (result.data.device_ids || []).length;
             var conflicts = (result.data.conflicts || []).length;
+            var skipped = (result.data.skipped_unknown || []).length;
+            var known = (result.data.on_known_device || []).length;
             msg.textContent = label + ': ' + n + ' device(s)' +
+                (known ? ', ' + known + ' address(es) on a known device' : '') +
+                (skipped ? ', ' + skipped + ' unknown host(s) not added' : '') +
                 (conflicts ? ', ' + conflicts + ' conflict(s) — see /conflicts' : '');
             msg.className = 'msg ok';
             loadDevices();
@@ -424,7 +430,7 @@ document.getElementById('sweep-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var cidr = ev.target.cidr.value.trim();
     if (!cidr) { return; }
-    runDiscover('/api/discover/sweep', { cidr: cidr }, 'sweep');
+    runDiscover('/api/discover/sweep', { cidr: cidr, add_unknown: ev.target.add_unknown.checked }, 'sweep');
 });
 
 document.getElementById('confetti-form').addEventListener('submit', function (ev) {

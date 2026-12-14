@@ -473,6 +473,15 @@ ends. Idle/Active/Connect cycling of a peer that never comes up is not counted. 
 on a first poll, nothing from a failed task, no device command. The map draws a flapping session thick, yellow and dotted
 (`edges[].flapping`), the device page and the dashboard's Sessions down / flapping widget show a `flapping` pill.
 
+### Web page identification (guesstimate)
+
+`app/webident.py` (a daemon thread, `TOPO_WEB_IDENT_ENABLED`, and "Identify from web page" on the device page, `POST /api/devices/<id>/identify`)
+reads the web page of a device nothing else identified (platform `unknown`, or never a good poll and failing) once per
+`TOPO_WEB_IDENT_RECHECK_H` (24) hours and matches it against `app/web_fingerprints.py` (title, Server header, auth realm, body; first
+match wins). The result is `devices.web_guess` (JSON); a match also fills `vendor` and `role` where they are `unknown`, shown with
+"(guess)", and every page says "Guesstimate based on displayed web page". Rules marked "seen" matched a real page; the others are unverified.
+Not handled: favicon hashes, pages that name themselves only by JavaScript, SNMP probing of unknown devices.
+
 ### Device identity and the merge rule
 
 Four independent ingest paths can all observe the same physical device: manual add, a subnet sweep, a YAML
@@ -527,7 +536,7 @@ There is no Packer template: topo is installed once per environment, so the buil
 | Path | Route | Notes |
 |---|---|---|
 | Manual | `POST /api/devices` | Operator-entered, from the Devices page |
-| Subnet sweep | `POST /api/discover/sweep` | IPv4, at most /20. A swept device is only pinged until its platform is set (constraint 64). TCP connect to port 22 only (a firewall with SSH off must be added by hand or seed file) — coarse on purpose; the poller's own `version` task does real identification next cycle |
+| Subnet sweep | `POST /api/discover/sweep` | IPv4, at most /20. A swept device is only pinged until its platform is set (constraint 64). TCP connect to port 22, 80 or 443; a new host is added only when its web page identifies it (constraint 65), unless "Add unknown device types" (`add_unknown`, off by default; the timer sweep never adds unknown hosts) |
 | YAML seed file | `POST /api/discover/seedfile` | `seed/devices.yaml.sample` shows the shape |
 | confetti-traffic import | `POST /api/discover/confetti` (typed URL) or `POST /api/discover/traffic` (the URL saved in Settings; Settings can also re-import on a timer, `GET\|PUT /api/settings/traffic-import`) | `GET <hub_url>/endpoints`, imported as `role='node'`, `vendor='alpine'`, `platform='confetti_node'` — managed through the hub, never SSH-polled. `site` is the endpoint's `group_name`, which is confetti-traffic's *effective* group: a group set on its dashboard overrides what the node registers, so an override changes `site` on the next import |
 | LLDP crawl | `POST /api/lldp/adopt` | A neighbor with an unknown management IP, added inventory-only (polling off) |
@@ -549,6 +558,7 @@ topo/
     events.py          — emit() change events, is_baseline() first-poll guard
     platforms.py       — per-platform transport/commands/parsers (IOS over SSH, PAN-OS over the XML API)
     reach.py           — ICMP reachability thread
+    webident.py        — guesses an unknown device from its web page; rules in web_fingerprints.py (constraint 65)
     discovery.py       — scheduled discovery thread (off by default)
     lldp_crawl.py      — adopt unknown LLDP neighbors as inventory-only devices
     metrics.py         — /metrics Prometheus text
@@ -735,7 +745,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     changes inside `TOPO_FLAP_WINDOW_S`; one `bgp_flapping` event at the start and one `bgp_flap_stopped` at the end, never one per
     poll. BGP only, no device command, `bgp_changes` is age-pruned in the poller tick. Checked by R37.
 23. **Default and Connected are drawn from stored routes and interfaces at query time and store nothing.** A default route's next hop
-    resolves only to the unique owner of that address, never to the device itself, else it is a ghost; a RIB row only (not FIB).
+    resolves to the unique owner of that address (or, for an address on no interface, the one device with it as `mgmt_ip`), never to the device itself, else it is a ghost; a RIB row only (not FIB).
     A Connected subnet skips any subnet holding a device's `mgmt_ip`, /32s and subnets with one device; three or more devices
     meet at a `subnet:` node. Never an alias (constraints 1, 12). No new device command. Checked by R38.
 24. **Syslog is parsed and stored by one shared file, `app/syslog_core.py`, the same in confetti-traffic and confetti-topo.**
@@ -946,6 +956,18 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     Test login answer 400, and ping is unchanged. Setting a platform on the device page starts polling; setting it back to `unknown` clears the
     old poll failure. A role of `unknown` with a known platform counts as not set for the switch / firewall guess. Checked by R82.
 
+65. **A web page only ever gives a guess.** `webident` sends GET to `http://ip/` and `https://ip/` only: no login, credential or form, no
+    proxy, redirects and meta refreshes only to the same address, size and time capped. It fills `vendor` and `role` only where they are
+    `unknown` and never sets `platform`, so nothing starts polling. A page that matches no rule is Unknown (an earlier guess is taken back);
+    no answer keeps the earlier result. An operator's edit of a field removes its guess mark. The thread runs only in polling mode
+    Continuous (constraint 59). Checked by R83.
+
+66. **"Same device" is the operator's word, and only the map keeps a link.** An unknown node can be linked to a device
+    (`node_links`, `PUT /api/topology/links`, right-click "Link to managed device..."): `topology.build` draws it as that device, drops a
+    link that would end on itself, and unlinking brings it back; nothing becomes an alias (constraints 1, 12). A device of unknown
+    platform is instead merged into the chosen one (`identity.merge`, asked first, not undoable), and its address is linked too. The
+    sweep does not add an address that is configured on exactly one device's interface, or is linked. Checked by R84.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -973,7 +995,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); the next constraint (65) takes `R83`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); the next constraint (67) takes `R85`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

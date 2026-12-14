@@ -360,6 +360,13 @@ def init_db():
             updated_at TEXT NOT NULL
         );
 
+        -- The operator's "this unknown node is that device" (node_id 'ghost:...'). Map only; never an identity alias.
+        CREATE TABLE IF NOT EXISTS node_links (
+            node_id    TEXT PRIMARY KEY,
+            device_id  INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
         -- Syslog from devices (same table and parser as confetti-traffic;
         -- see syslog_core.py). The origin, origin_id and msg_hash columns and their indexes
         -- are added by syslog_core.migrate() below.
@@ -467,6 +474,8 @@ def init_db():
     # What the hub says about a Confetti Traffic node: clock state, update state (collectors/hub.py).
     if "hub_info" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
         db.execute("ALTER TABLE devices ADD COLUMN hub_info TEXT NOT NULL DEFAULT ''")
+    if "web_guess" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:   # JSON, webident.py
+        db.execute("ALTER TABLE devices ADD COLUMN web_guess TEXT NOT NULL DEFAULT ''")
     if "drift_status" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
         db.execute("ALTER TABLE devices ADD COLUMN drift_status TEXT")
     if "snmp_community" not in [r[1] for r in db.execute("PRAGMA table_info(credentials)")]:

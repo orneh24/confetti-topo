@@ -33,6 +33,7 @@ from . import reach
 from . import syslog_pull
 from . import syslog_server
 from . import topology
+from . import webident
 from . import platforms
 from .collectors import confetti
 from .collectors import panos as panos_collector
@@ -401,6 +402,7 @@ def device_row(r):
         d["last_ping_at"] = db.iso(d["last_ping_at"])
     # The map's guess from these fields (a switch added with the default role "router" is still shown as a switch).
     d["device_type"] = topology.device_type(d.get("role"), d.get("model"), d.get("hostname"), d.get("platform"))
+    d["web_guess"] = webident.guess_of(d)
     return d
 
 
@@ -411,7 +413,7 @@ def api_list_devices():
         """SELECT id, key, hostname, mgmt_ip, vendor, platform, model, serial,
                   os_version, role, site, display_name, enabled, poll_interval_s, next_poll_at,
                   poll_state, fail_count, last_poll_error, hub_info, first_seen, last_seen, last_poll_ok,
-                  reachable, last_ping_at, template_name, drift_status
+                  reachable, last_ping_at, template_name, drift_status, web_guess
            FROM devices ORDER BY role, hostname"""
     ).fetchall()
     failed = {}
@@ -1298,6 +1300,11 @@ def api_update_device(device_id):
     if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
         return jsonify({"error": "not found"}), 404
 
+    guess = webident.load(conn.execute("SELECT web_guess FROM devices WHERE id = ?", (device_id,)).fetchone()[0])
+    if guess.get("filled"):   # what the operator sets is no longer a guess
+        guess["filled"] = [f for f in guess["filled"] if f not in updates]
+        conn.execute("UPDATE devices SET web_guess = ? WHERE id = ?", (json.dumps(guess), device_id))
+
     set_clause = ", ".join("{} = :{}".format(c, c) for c in updates)
     updates["id"] = device_id
     conn.execute("UPDATE devices SET {} WHERE id = :id".format(set_clause), updates)
@@ -1319,6 +1326,20 @@ def api_update_device(device_id):
     return jsonify(out)
 
 
+@app.route("/api/devices/<int:device_id>/identify", methods=["POST"])
+def api_identify_device(device_id):
+    """Guess what the device is from its web page now (webident.py): GET only, no login, platform never set."""
+    conn = db.get_db()
+    row = conn.execute("SELECT role FROM devices WHERE id = ?", (device_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "not found"}), 404
+    if row["role"] == "node":
+        return jsonify({"error": "a node is identified by its hub, not by a web page"}), 400
+    if webident.identify(conn, device_id) is None:
+        return jsonify({"error": "the device has no management IP to open"}), 400
+    return jsonify(device_row(conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()))
+
+
 @app.route("/api/devices/<int:device_id>", methods=["DELETE"])
 def api_delete_device(device_id):
     conn = db.get_db()
@@ -1334,6 +1355,7 @@ def api_delete_device(device_id):
                  (device_id,))
     conn.execute("DELETE FROM node_positions WHERE node_id IN (?, ?)",
                  ("dev:{}".format(device_id), "group:dev:{}".format(device_id)))
+    conn.execute("DELETE FROM node_links WHERE device_id = ?", (device_id,))
     conn.commit()
     if cur.rowcount == 0:
         return jsonify({"error": "not found"}), 404
@@ -1418,7 +1440,8 @@ def api_discover_seedfile():
 
 @app.route("/api/discover/sweep", methods=["POST"])
 def api_discover_sweep():
-    """Scan a CIDR for hosts with SSH open. Body: {"cidr": "10.0.0.0/24"}.
+    """Scan a CIDR for hosts with SSH or a web page. Body: {"cidr": "10.0.0.0/24", "add_unknown": false}.
+    Without add_unknown, a new host is added only when its web page says what it is.
     A live network scan — runs only when explicitly invoked, never on a
     schedule."""
     data = request.get_json(force=True, silent=True) or {}
@@ -1428,12 +1451,12 @@ def api_discover_sweep():
 
     conn = db.get_db()
     try:
-        found, device_ids, conflicts = sweep_collector.sweep(conn, cidr)
+        found, device_ids, conflicts, skipped, elsewhere = sweep_collector.sweep(conn, cidr, data.get("add_unknown") is True)
     except ValueError as exc:
         return jsonify({"error": "invalid cidr: {}".format(exc)}), 400
     conn.commit()
     return jsonify({"status": "ok", "hosts_found": len(found), "device_ids": device_ids,
-                     "conflicts": conflicts})
+                     "conflicts": conflicts, "skipped_unknown": skipped, "on_known_device": elsewhere})
 
 
 @app.route("/api/discover/run", methods=["POST"])
@@ -1800,6 +1823,26 @@ def api_device_display_name(device_id):
         return jsonify({"error": "not found"}), 404
     conn.commit()
     return jsonify({"status": "saved" if name else "removed", "name": name})
+
+
+@app.route("/api/topology/links", methods=["PUT"])
+def api_topology_link_put():
+    """{target, device_id}: the unknown node `target` is that device; device_id null takes the link away again.
+    It changes only what the map draws: nothing becomes an identity alias."""
+    data = request.get_json(force=True, silent=True) or {}
+    target, device_id = data.get("target"), data.get("device_id")
+    if not isinstance(target, str) or not target.startswith("ghost:") or len(target) > 400:
+        return jsonify({"error": "target must be the id of an unknown node (ghost:...)"}), 400
+    conn = db.get_db()
+    if device_id is None:
+        conn.execute("DELETE FROM node_links WHERE node_id = ?", (target,))
+    elif not isinstance(device_id, int) or not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():
+        return jsonify({"error": "device not found"}), 404
+    else:
+        conn.execute("INSERT OR REPLACE INTO node_links (node_id, device_id, updated_at) VALUES (?, ?, ?)",
+                     (target, device_id, db.sqlite_now()))
+    conn.commit()
+    return jsonify({"status": "removed" if device_id is None else "linked"})
 
 
 @app.route("/api/topology/names", methods=["PUT"])

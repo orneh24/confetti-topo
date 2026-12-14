@@ -348,6 +348,14 @@ def merge(conn, survivor_id, loser_id):
     if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (loser_id,)).fetchone():
         raise ValueError("loser device not found")
 
+    # Unknown nodes linked to the loser follow it, and its own address stays on the survivor on the map (a default
+    # route's next hop is not matched by an alias).
+    conn.execute("UPDATE node_links SET device_id = ? WHERE device_id = ?", (survivor_id, loser_id))
+    address = conn.execute("SELECT mgmt_ip FROM devices WHERE id = ?", (loser_id,)).fetchone()[0]
+    if address:
+        conn.execute("INSERT OR REPLACE INTO node_links (node_id, device_id, updated_at) VALUES (?, ?, ?)",
+                     ("ghost:peer:" + address, survivor_id, db.sqlite_now()))
+
     conn.execute(
         "UPDATE device_aliases SET device_id = ? WHERE device_id = ?",
         (survivor_id, loser_id),

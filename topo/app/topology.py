@@ -244,7 +244,7 @@ def build(conn, layer=None):
         nodes[nid] = {
             # label is what the map shows: the operator's own name for it if one is set, else the hostname.
             "id": nid, "label": d["display_name"] or d["hostname"], "hostname": d["hostname"], "group": "router" if d["role"] == "unknown" and kind != "host" else d["role"],
-            "device_id": d["id"], "ghost": False, "reachable": d["reachable"], "mgmt_ip": d["mgmt_ip"],
+            "device_id": d["id"], "ghost": False, "unknown": d["platform"] == "unknown", "reachable": d["reachable"], "mgmt_ip": d["mgmt_ip"],
             "asn": device_as.get(d["id"]),
             "device_type": kind,
             "vendor": (d["vendor"] or "").lower(),
@@ -253,8 +253,26 @@ def build(conn, layer=None):
             "site": d["site"] or ("AS {}".format(device_as[d["id"]]) if device_as.get(d["id"]) else ""),
         }
 
+    # Unknown nodes the operator linked to a device (node_links): they are drawn as that device.
+    links = {r["node_id"]: "dev:{}".format(r["device_id"]) for r in conn.execute("SELECT node_id, device_id FROM node_links")}
+    links = {gid: nid for gid, nid in links.items() if nid in nodes}
+    # An address no interface has, but exactly one device has as its management IP, is that device (a default route's next hop
+    # on a device that is only pinged). An address on an interface is left to interface_owners.
+    on_interface = {r["ip"] for r in conn.execute("SELECT ip FROM interfaces WHERE ip IS NOT NULL")}
+    by_mgmt = {}
+    for nid, n in nodes.items():
+        if n["mgmt_ip"] and n["mgmt_ip"] not in on_interface:
+            by_mgmt.setdefault(n["mgmt_ip"], []).append(nid)
+
     def ghost_id(kind, key, linux=False):
         gid = "ghost:{}:{}".format(kind, key)
+        if gid in links:
+            nodes[links[gid]].setdefault("linked", [])
+            if gid not in nodes[links[gid]]["linked"]:
+                nodes[links[gid]]["linked"].append(gid)
+            return links[gid]
+        if kind == "peer" and len(by_mgmt.get(key, ())) == 1:
+            return by_mgmt[key][0]
         if gid not in nodes:
             # hostname keeps what was seen (the address or LLDP name) when the operator gives the node a map name.
             nodes[gid] = {"id": gid, "label": key, "hostname": key, "group": "unknown", "device_id": None, "ghost": True,
@@ -348,6 +366,7 @@ def build(conn, layer=None):
 
     if "connected" in wanted:
         _connected(conn, nodes, edges, names)
+    edges = [e for e in edges if e["from"] != e["to"]]   # a linked address the device itself points at
 
     for r in conn.execute("SELECT node_id, name FROM node_names"):
         if r["node_id"] in nodes:

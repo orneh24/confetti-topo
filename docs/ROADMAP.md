@@ -46,7 +46,10 @@ The eight ideas from 2026-12-01 are built (see CLAUDE.md, constraints 58 and 59)
 - **PAN-OS** (XML API) is done and polled on a real PA-VM (11.1); to do: other versions, Panorama, more than the
   default virtual router, and LLDP rows that tell two neighbors with the same port name apart.
 - **Junos**, then others. Follow the `confetti-topo-add-platform` skill: real output first.
-- **SNMP LLDP-MIB** for devices without SSH.
+- **SNMP for LLDP, topology and bandwidth usage**, for devices without SSH (today `snmp` reads only name, description and
+  interfaces): LLDP neighbors from LLDP-MIB, so they show as cables on the map; what else of the topology SNMP can give
+  (BGP4-MIB, OSPF-MIB, routes), to decide per MIB; traffic rates and graphs from IF-MIB `ifHCInOctets` / `ifHCOutOctets`.
+  Each needs real output from a device first.
 
 ## Operations
 - **Stream changes to stdout and logtail:** a method to send changes out as they happen. To decide first: what counts as a
@@ -54,7 +57,7 @@ The eight ideas from 2026-12-01 are built (see CLAUDE.md, constraints 58 and 59)
   and the line format. Send an event only after its transaction commits (`events.emit()` does not commit, constraint 11), a
   slow or failing receiver must not delay the poller, and no secrets may be in the output.
 - **Link load on the map:** colour or thicken an LLDP link by its port's traffic rate (the rates are stored since 2026-11-22, `interfaces.in_bps`).
-- **Traffic on PAN-OS and SNMP:** byte counters from `<show><counter><interface>` and IF-MIB `ifHCInOctets`; IOS only today.
+- **Traffic on PAN-OS:** byte counters from `<show><counter><interface>`; IOS only today (SNMP: see Platforms).
 - **Authentication, follow-up:** `TOPO_AUTH_TOKEN` gives one shared token (no users, no TLS). Per-user accounts and HTTPS would be next.
 - **vCenter import**: the API route is ported, it has no page and was never tested against a real vCenter.
 - **Docker version of the app:** a supported container release. A `container/Dockerfile` and `docker-compose.yml` already exist

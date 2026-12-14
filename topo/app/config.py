@@ -51,6 +51,12 @@ PING_WORKERS = int(os.environ.get("TOPO_PING_WORKERS", "16"))
 PING_FAILS_TO_DOWN = int(os.environ.get("TOPO_PING_FAILS_TO_DOWN", "2"))
 
 # ---------------------------------------------------------------------------
+# Web page identification (webident.py): a guess for devices nothing else identified.
+# ---------------------------------------------------------------------------
+WEB_IDENT_ENABLED = _flag("TOPO_WEB_IDENT_ENABLED", "true")
+WEB_IDENT_RECHECK_H = int(os.environ.get("TOPO_WEB_IDENT_RECHECK_H", "24"))
+
+# ---------------------------------------------------------------------------
 # Syslog (syslog_server.py, syslog_trigger.py, syslog_pull.py). On by default, like
 # confetti-traffic; a device that logs to this server gets polled early.
 # ---------------------------------------------------------------------------

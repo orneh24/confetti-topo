@@ -418,9 +418,10 @@ def _():
     sweep = m["sweep"]
     real_probe = sweep._probe
     sweep._probe = lambda ip: str(ip)
+    real_fetch, sweep.webident.fetch = sweep.webident.fetch, lambda ip: []
     try:
         sweep.sweep(conn, "192.0.2.5/32")
-        sweep.sweep(conn, "192.0.2.6/32")
+        sweep.sweep(conn, "192.0.2.6/32", add_unknown=True)
         probed = []
         sweep._probe = probed.append
         for big in ("10.0.0.0/19", "10.0.0.0/8", "2001:db8::/120"):
@@ -432,6 +433,7 @@ def _():
         need(not probed, "a refused sweep still probed %d address(es)" % len(probed), p)
     finally:
         sweep._probe = real_probe
+        sweep.webident.fetch = real_fetch
     conn.commit()
     hn = conn.execute("SELECT hostname FROM devices WHERE id = ?", (did,)).fetchone()["hostname"]
     need(hn == "real-rtr", "re-sweep changed the hostname to %r" % hn, p)
@@ -4953,6 +4955,136 @@ def _():
     need(tuple(row) == (0, ""), "an old poll failure stayed: %r" % (tuple(row),), p)
     need(topology.device_type("unknown", "", "access-switch-1", "cisco_ios") == "switch", "role unknown with a platform: the switch guess is lost", p)
     need(topology.device_type("unknown", "", "edge-box", "unknown") == "host", "an unknown device is drawn as a router", p)
+    conn.close()
+    return p
+
+
+@check("R83", "a web page only gives a guess: it fills vendor and role where unknown, never platform, GET only and never to another host, only while polling is Continuous; the sweep finds web hosts")
+def _():
+    # Constraint 65.
+    p = []
+    m, conn = fresh_db()
+    from app import webident
+    from app.collectors import sweep
+    client = m["appmod"].app.test_client()
+    page = lambda title="", body="", server="": [{"url": "http://192.0.2.60/", "status": 200, "title": title, "server": server, "realm": "", "body": body}]
+    linksys, panos, generic = page("Linksys Smart Wi-Fi"), page("Login", "<script>window.Pan.st.st.st1 = 'x';</script>"), page("Welcome to nginx!", server="nginx")
+    for pages, vendor, role in ((linksys, "linksys", "router"), (panos, "paloalto", "firewall")):
+        rule, _page = webident.match(pages)
+        need(rule and (rule["vendor"], rule["role"]) == (vendor, role), "no rule for %s: %r" % (vendor, rule), p)
+    need(webident.match(generic) == (None, None), "a generic page was identified", p)
+    dev = client.post("/api/devices", json={"mgmt_ip": "192.0.2.60"}).get_json()["id"]
+    row = lambda: client.get("/api/devices/%d" % dev).get_json()
+    webident.identify(conn, dev, fetcher=lambda ip: linksys)
+    d = row()
+    need((d["vendor"], d["role"], d["platform"]) == ("linksys", "router", "unknown"), "guess not filled, or platform set: %r" % d, p)
+    need(d["web_guess"]["filled"] == ["vendor", "role"], "the filled fields are not marked: %r" % d["web_guess"], p)
+    listed = [x for x in client.get("/api/devices").get_json() if x["id"] == dev][0]
+    need(listed["web_guess"]["product"] == "Linksys Wi-Fi router", "the device list has no guess", p)
+    webident.identify(conn, dev, fetcher=lambda ip: [])
+    need(row()["vendor"] == "linksys" and row()["web_guess"]["product"], "no answer lost the earlier guess", p)
+    webident.identify(conn, dev, fetcher=lambda ip: generic)
+    d = row()
+    need((d["vendor"], d["role"], d["web_guess"]["product"]) == ("unknown", "unknown", None), "a page with no match must say Unknown: %r" % d, p)
+    client.put("/api/devices/%d" % dev, json={"vendor": "acme"})
+    webident.identify(conn, dev, fetcher=lambda ip: linksys)
+    d = row()
+    need(d["vendor"] == "acme" and d["web_guess"]["filled"] == ["role"], "an operator's vendor was overwritten: %r" % d, p)
+    client.put("/api/devices/%d" % dev, json={"role": "router"})
+    need(row()["web_guess"]["filled"] == [], "an edited field is still marked as a guess", p)
+    asked = []
+    class Session:
+        def get(self, url, **kw):
+            asked.append((url, kw.get("allow_redirects")))
+            class R:
+                status_code, headers = 302, {"Location": "http://203.0.113.5/"}
+                def iter_content(self, n):
+                    return iter([b""])
+                def close(self):
+                    pass
+            return R()
+    real = webident.requests.Session
+    webident.requests.Session = Session
+    try:
+        webident.fetch("192.0.2.60")
+    finally:
+        webident.requests.Session = real
+    need(asked == [("http://192.0.2.60/", False), ("https://192.0.2.60/", False)], "followed a redirect off the device: %r" % asked, p)
+    conn.execute("UPDATE devices SET web_guess = '' WHERE id = ?", (dev,))
+    conn.commit()
+    need(webident.due(conn) == [dev], "an unidentified device is not due: %r" % webident.due(conn), p)
+    for mode in ("manual", "paused"):
+        client.put("/api/poller/mode", json={"mode": mode})
+        need(webident.due(conn) == [], "web pages are read in %s mode" % mode, p)
+    client.put("/api/poller/mode", json={"mode": "continuous"})
+    need(sweep.SWEEP_PORTS == (22, 80, 443), "the sweep misses web hosts: %r" % (sweep.SWEEP_PORTS,), p)
+    seen = {"192.0.2.61": linksys, "192.0.2.62": generic}
+    real_probe, real_fetch = sweep._probe, webident.fetch
+    sweep._probe, webident.fetch = lambda ip: str(ip), lambda ip: seen[ip]
+    try:
+        a = client.post("/api/discover/sweep", json={"cidr": "192.0.2.61/32"}).get_json()
+        b = client.post("/api/discover/sweep", json={"cidr": "192.0.2.62/32"}).get_json()
+        need(len(a["device_ids"]) == 1 and a["skipped_unknown"] == [], "an identified host was not added: %r" % a, p)
+        need(client.get("/api/devices/%d" % a["device_ids"][0]).get_json()["vendor"] == "linksys", "the swept host has no guess", p)
+        need(b["device_ids"] == [] and b["skipped_unknown"] == ["192.0.2.62"], "an unknown host was added by default: %r" % b, p)
+        c = client.post("/api/discover/sweep", json={"cidr": "192.0.2.62/32", "add_unknown": True}).get_json()
+        need(len(c["device_ids"]) == 1, "add_unknown did not add it: %r" % c, p)
+    finally:
+        sweep._probe, webident.fetch = real_probe, real_fetch
+    conn.close()
+    return p
+
+
+@check("R84", "an unknown node linked to a device is drawn as that device and can be unlinked, without an alias; a merge takes the address along; the sweep skips an address a device already has")
+def _():
+    # Constraint 66.
+    p = []
+    m, conn = fresh_db()
+    from app import topology, webident
+    from app.collectors import sweep
+    client = m["appmod"].app.test_client()
+    fw = add_device(conn, "192.0.2.1", "fw")
+    rtr = add_device(conn, "192.0.2.2", "rtr")
+    _put_adj(conn, rtr, "bgp", "203.0.113.7")
+    _put_iface(conn, fw, "loopback.1", "192.0.2.85")
+    conn.commit()
+    gid = "ghost:peer:203.0.113.7"
+    aliases = lambda: sorted(tuple(r) for r in conn.execute("SELECT kind, value, device_id FROM device_aliases"))
+    known = aliases()
+    built = lambda: topology.build(conn)
+    ids = lambda: [n["id"] for n in built()["nodes"]]
+    ends = lambda: sorted((e["from"], e["to"]) for e in built()["edges"] if e["layer"] == "bgp")
+    put = lambda body: client.put("/api/topology/links", json=body).status_code
+    need(put({"target": gid, "device_id": fw}) == 200 and gid not in ids(), "the unknown node is still drawn", p)
+    need(ends() == [("dev:%d" % rtr, "dev:%d" % fw)], "the session does not end on the device: %r" % ends(), p)
+    need(aliases() == known, "a map link became an alias", p)
+    need(put({"target": gid, "device_id": rtr}) == 200 and ends() == [], "a link to itself must draw nothing: %r" % ends(), p)
+    need(put({"target": gid, "device_id": None}) == 200 and gid in ids(), "unlink did not bring the node back", p)
+    for bad in ({"target": "dev:1", "device_id": fw}, {"target": gid, "device_id": 9999}, {"target": gid, "device_id": "1"}):
+        need(put(bad) in (400, 404), "accepted %r" % bad, p)
+    real_probe, real_fetch = sweep._probe, webident.fetch
+    sweep._probe, webident.fetch = lambda ip: str(ip), lambda ip: []
+    try:
+        a = client.post("/api/discover/sweep", json={"cidr": "192.0.2.85/32", "add_unknown": True}).get_json()
+        need(a["device_ids"] == [] and a["on_known_device"] == ["192.0.2.85"], "an interface address was added as a device: %r" % a, p)
+    finally:
+        sweep._probe, webident.fetch = real_probe, real_fetch
+    extra = client.post("/api/devices", json={"mgmt_ip": "203.0.113.7"}).get_json()["id"]
+    need([n["unknown"] for n in built()["nodes"] if n["id"] == "dev:%d" % extra] == [True], "an unknown device is not marked", p)
+    need(client.post("/api/devices/%d/merge" % fw, json={"loser_id": extra}).status_code == 200, "merge failed", p)
+    need("dev:%d" % extra not in ids() and gid not in ids(), "the merged address is still its own node", p)
+    pinged = add_device(conn, "203.0.113.20", "gateway")
+    _put_adj(conn, rtr, "ospf", "203.0.113.20", "FULL")
+    conn.commit()
+    need("ghost:peer:203.0.113.20" not in ids() and any(e["to"] == "dev:%d" % pinged for e in built()["edges"]),
+         "an address that is a device's management IP is still an unknown node", p)
+    client.delete("/api/devices/%d" % fw)
+    need(conn.execute("SELECT COUNT(*) FROM node_links").fetchone()[0] == 0, "links stayed after the device was deleted", p)
+    page = read("topo/templates/topology.html")
+    need("if (cameBack && !newFree.length) { tuckUnknown(); }" in page,
+         "topology.html: an unknown node shown again with an old place must be moved back by its device", p)
+    need("disabled: !canLink(node)" in page and "!readOnlyView() && node.device_type !== 'subnet'" in page,
+         "topology.html: linking must be off on an old or compared map and for subnets", p)
     conn.close()
     return p
 

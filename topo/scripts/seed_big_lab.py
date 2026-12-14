@@ -58,7 +58,8 @@ def main():
             ip = "198.18.{}.{}".format(k, 10 + n)
             serial = "9SIMBIG{}{:03d}".format(k, n)
             fields = {"hostname": host, "mgmt_ip": ip, "serial": serial, "os_version": "17.3.8a", "site": site,
-                      "model": "WS-C3560CX" if switch else "CSR1000V", "role": "switch" if switch else "router"}
+                      "model": "WS-C3560CX" if switch else "CSR1000V", "role": "switch" if switch else "router",
+                      "vendor": "cisco", "platform": "cisco_ios"}
             did = identity.ingest(conn, [("serial", serial), ("mgmt_ip", ip), ("hostname", host)], fields, "manual")
             devs.append({"id": did, "host": host, "k": k, "n": n, "ip": ip, "loop": "10.{}.0.{}".format(100 + k, 10 + n),
                          "ifaces": [], "switch": switch})

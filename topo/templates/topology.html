@@ -177,6 +177,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="sub" id="np-sub"></div>
         <div id="np-info"></div>
         <div id="np-name"></div>
+        <div id="np-same"></div>
         <h4>Links</h4>
         <div id="np-links"></div>
         <h4>Note</h4>
@@ -2041,9 +2042,12 @@ function load() {
             // A node already on screen keeps the place the viewer sees, not an older one from the server.
             // (a new tree shape moves every node; the same shape keeps what the viewer dragged)
             items.forEach(function (it) { if (nodeSet.get(it.id) && !treeChanged) { delete it.x; delete it.y; } });
+            // An unknown node that comes back (a layer switched on) with a place stored long ago may be far from its device.
+            var cameBack = items.some(function (it) { return !nodeSet.get(it.id) && !isDeviceItem(it) && it.x !== undefined; });
             if (newFree.length) { startSettling(nodeSet.getIds()); }   // the old nodes stand still, the new ones find a place
             syncSet(nodeSet, items);
             syncSet(edgeSet, toVisEdges(data.edges));
+            if (cameBack && !newFree.length) { tuckUnknown(); }   // with a new node, settled() does it
             if (sitePlaced.length) { savePositions(sitePlaced); }   // a new device put in its site block
             dimMap();   // a selected device keeps its links in focus through a refresh
             labelSize();   // a new or renamed device: size the names again
@@ -2748,7 +2752,10 @@ function ago(iso) {
 }
 
 function fillDeviceInfo(info, d, type) {
-    addRow(info, 'role', d.role);
+    var g = d.web_guess;
+    addRow(info, 'role', d.role + (g && g.filled.indexOf('role') >= 0 ? ' (guess)' : ''));
+    if (g && g.product) { addRow(info, 'web page', g.product + ' - Guesstimate based on displayed web page'); }
+    else if (g) { addRow(info, 'web page', g.url ? 'Unknown - the web page does not identify it' : 'no web page answered'); }
     if (type && type !== d.role) { addRow(info, 'drawn as', type + ' (read from the platform, model or name)'); }
     addRow(info, 'mgmt ip', d.mgmt_ip || '-');
     addRow(info, 'platform', [d.vendor, d.platform, d.model].filter(Boolean).join(' / ') || '-');
@@ -2759,7 +2766,7 @@ function fillDeviceInfo(info, d, type) {
     if (!(d.role === 'node' && d.platform !== 'confetti_node')) {
         addRow(info, 'last poll', d.fail_count > 0 ? 'failing (' + d.fail_count + ' in a row)'
             : (d.failed_tasks || []).length ? 'failed: ' + d.failed_tasks.join(', ')
-            : (d.last_poll_ok ? 'ok, ' + ago(d.last_poll_ok) : 'not polled yet'));
+            : (d.last_poll_ok ? 'ok, ' + ago(d.last_poll_ok) : d.platform === 'unknown' ? 'not polled (platform unknown)' : 'not polled yet'));
     }
 }
 
@@ -3152,6 +3159,7 @@ function showNodePanel(id) {
     }
     renderNodeLinks(id);
     nameEditor(document.getElementById('np-name'), node);
+    sameEditor(document.getElementById('np-same'), node);
     noteEditor(document.getElementById('np-note'), id);
     document.getElementById('np-hide').checked = !!hiddenNodes[id];
     document.getElementById('np-hide-icon').checked = !!hiddenIcons[id];
@@ -3424,6 +3432,81 @@ function nameEditor(box, node) {
     box.appendChild(row);
 }
 
+// "This unknown thing is that managed device": an unknown node is linked (PUT /api/topology/links, can be unlinked); a
+// device of unknown platform is merged into it (POST /api/devices/<id>/merge, cannot be undone).
+function canLink(node) { return !!node && !readOnlyView() && node.device_type !== 'subnet' && (node.ghost || !!node.unknown); }
+
+function sameEditor(box, node) {
+    box.textContent = '';
+    var linked = (node && node.linked) || [];
+    if (!canLink(node) && !(linked.length && !readOnlyView())) { return; }
+    var head = document.createElement('h4');
+    head.textContent = 'Same device';
+    box.appendChild(head);
+    var msg = document.createElement('div');
+    msg.className = 'sub';
+    function button(row, text, action) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-small';
+        b.textContent = text;
+        b.onclick = action;
+        row.appendChild(b);
+    }
+    function send(url, method, body, done) {
+        fetch(url, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+            .then(function (res) {
+                if (!res.ok) { msg.textContent = res.data.error || 'not saved'; return; }
+                toast(done);
+                closeNodePanel();
+                load();
+            }).catch(function () { msg.textContent = 'could not reach this server'; });
+    }
+    linked.forEach(function (gid) {
+        var row = document.createElement('div');
+        row.className = 'note-row';
+        row.appendChild(document.createTextNode(gid.replace(/^ghost:[a-z]+:/, '') + ' '));
+        button(row, 'Unlink', function () { send('/api/topology/links', 'PUT', { target: gid, device_id: null }, 'Unlinked'); });
+        box.appendChild(row);
+    });
+    if (canLink(node)) {
+        var pick = document.createElement('select');
+        pick.setAttribute('aria-label', 'Managed device');
+        pick.appendChild(new Option('choose a device...', ''));
+        rawData.nodes.filter(function (n) { return !n.ghost && n.device_id && n.id !== node.id; })
+            .sort(function (a, b) { return (!!a.unknown - !!b.unknown) || a.label.localeCompare(b.label); })
+            .forEach(function (n) { pick.appendChild(new Option(n.label + (n.mgmt_ip ? ' (' + n.mgmt_ip + ')' : ''), n.device_id)); });
+        var row = document.createElement('div');
+        row.className = 'note-row';
+        row.style.flexWrap = 'wrap';   // the card is narrow: the button goes under the list
+        pick.style.width = '100%';
+        row.appendChild(pick);
+        button(row, 'Link', function () {
+            if (!pick.value) { return; }
+            var target = pick.options[pick.selectedIndex].text;
+            var warn = node.ghost ? 'Draw ' + node.label + ' as ' + target + '? You can unlink it on that device.'
+                : 'Merge ' + node.label + ' into ' + target + '? ' + node.label + ' is removed from the device list. This cannot be undone.';
+            if (!confirm(warn)) { return; }
+            if (node.ghost) {
+                send('/api/topology/links', 'PUT', { target: node.id, device_id: Number(pick.value) }, 'Linked to ' + target);
+            } else {
+                send('/api/devices/' + pick.value + '/merge', 'POST', { loser_id: node.device_id }, 'Merged into ' + target);
+            }
+        });
+        box.appendChild(row);
+    }
+    box.appendChild(msg);
+}
+
+function linkOnMap(id) {
+    showNodePanel(id);
+    network.selectNodes([id]);
+    var pick = document.querySelector('#np-same select');
+    if (pick) { pick.focus(); }
+    if (nodeSet.get(id)) { keepClear(network.getPositions([id])[id]); }
+}
+
 // Right-click "Rename on map...": the node's card, with the name field ready to type in.
 function renameOnMap(id) {
     showNodePanel(id);
@@ -3540,6 +3623,7 @@ function openContextMenu(id, x, y, linkId) {
                               : { label: 'Focus on device', action: function () { setMaster(id); }, disabled: !isDevice },
             { label: 'Open device page', action: function () { window.location.href = '/devices/' + node.device_id; }, disabled: !isDevice },
             { label: 'Rename on map\u2026', action: function () { renameOnMap(id); }, disabled: !canRename(node) },
+            { label: 'Link to managed device\u2026', action: function () { linkOnMap(id); }, disabled: !canLink(node) },
             { label: 'View routing table', action: function () { window.location.href = '/devices/' + node.device_id + '#routes'; }, disabled: !isDevice },
             { label: 'Route lookup from here…', action: function () { window.location.href = '/find?route=' + node.device_id; }, disabled: !isDevice },
             { label: 'Hide this node', action: function () {

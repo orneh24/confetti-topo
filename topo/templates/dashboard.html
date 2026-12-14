@@ -299,6 +299,7 @@ function pollRank(d) {
     return d.fail_count > 0 ? 0 : (d.failed_tasks || []).length ? 0.5 : (d.last_poll_ok ? 2 : 1);
 }
 // The stored role "router" is also the default, so show what the map draws (a switch, a firewall) in its place.
+function guessMark(d, f) { return d.web_guess && d.web_guess.filled.indexOf(f) >= 0 ? ' (guess)' : ''; }
 function shownRole(d) { return (d.role === 'router' || (d.role === 'unknown' && d.device_type !== 'host')) && d.device_type ? d.device_type : d.role; }
 function textCell(field) { return function (d) { return esc(d[field]); }; }
 function textVal(field) { return function (d) { return String(d[field] || '').toLowerCase(); }; }
@@ -307,7 +308,7 @@ var DEV_COLUMNS = [
     { key: 'hostname', label: 'Device', fixed: true, val: textVal('hostname'),
       cell: function (d) { return '<a href="/devices/' + d.id + '">' + esc(d.hostname) + '</a>'; } },
     { key: 'mgmt_ip', label: 'IP', val: function (d) { return ipKey(d.mgmt_ip); }, cell: textCell('mgmt_ip') },
-    { key: 'vendor', label: 'Vendor', val: textVal('vendor'), cell: textCell('vendor') },
+    { key: 'vendor', label: 'Vendor', val: textVal('vendor'), cell: function (d) { return esc((d.vendor || '') + guessMark(d, 'vendor')); } },
     { key: 'model', label: 'Model', val: textVal('model'), cell: textCell('model') },
     { key: 'os_version', label: 'OS version', val: textVal('os_version'), cell: textCell('os_version') },
     { key: 'ping', label: 'Ping', val: pingRank,
@@ -325,7 +326,7 @@ var DEV_COLUMNS = [
       } },
     { key: 'last_poll_ok', label: 'Last good poll', val: function (d) { return isUnpolled(d) ? '' : (d.last_poll_ok || ''); },
       cell: function (d) { return isUnpolled(d) ? '' : esc(timeAgo(d.last_poll_ok)); } },
-    { key: 'role', label: 'Role', val: function (d) { return String(shownRole(d) || '').toLowerCase(); }, cell: function (d) { return esc(shownRole(d)); } },
+    { key: 'role', label: 'Role', val: function (d) { return String(shownRole(d) || '').toLowerCase(); }, cell: function (d) { return esc(shownRole(d) + guessMark(d, 'role')); } },
     { key: 'site', label: 'Site', val: textVal('site'), cell: textCell('site') },
     { key: 'platform', label: 'Platform', val: textVal('platform'), cell: textCell('platform') },
     { key: 'serial', label: 'Serial', val: textVal('serial'), cell: textCell('serial') }

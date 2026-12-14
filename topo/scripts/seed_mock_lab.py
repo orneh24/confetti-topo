@@ -68,7 +68,7 @@ FIREWALL_INTERFACES = [("ethernet1/1", "to lab-rtr-a", "10.0.14.1", 24), ("loopb
 # (name, description, ip, prefix_len, oper_status). device_type() draws them as switch, switch, linux and host.
 EXTRA_DEVICES = [
     ("lab-sw-1", "192.0.2.30", "9SIMLAB0006",
-     {"os_version": "15.2(4)E10", "model": "WS-C3560CX", "role": "switch"},
+     {"os_version": "15.2(4)E10", "model": "WS-C3560CX", "role": "switch", "vendor": "cisco", "platform": "cisco_ios"},
      [("GigabitEthernet0/0", "mgmt", "192.0.2.30", 24, "up"), ("GigabitEthernet1/0/1", "to lab-rtr-a", None, 0, "up"),
       ("GigabitEthernet1/0/2", "to lab-rtr-b", None, 0, "up"), ("GigabitEthernet1/0/3", "to lab-snmp-sw-2", None, 0, "up"),
       ("GigabitEthernet1/0/4", "spare", None, 0, "down"), ("GigabitEthernet1/0/5", "lab-node-1", None, 0, "up")]),
@@ -220,7 +220,7 @@ def main():
     ids = []
     for host, ip, serial, ver in ROUTERS:
         fields = {"hostname": host, "mgmt_ip": ip, "serial": serial, "os_version": ver,
-                  "model": "CSR1000V", "site": "lab"}
+                  "model": "CSR1000V", "site": "lab", "vendor": "cisco", "platform": "cisco_ios", "role": "router"}
         ids.append(identity.ingest(
             conn, [("serial", serial), ("mgmt_ip", ip), ("hostname", host)], fields, "manual"))
 

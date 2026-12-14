@@ -50,7 +50,7 @@ def run_once():
     if config.DISCOVERY_CONFETTI_URL:
         sources.append(("confetti", lambda c: confetti.discover(c, config.DISCOVERY_CONFETTI_URL)))
     for cidr in config.DISCOVERY_SWEEP_CIDRS:
-        sources.append(("sweep " + cidr, lambda c, cidr=cidr: sweep.sweep(c, cidr)[1:]))
+        sources.append(("sweep " + cidr, lambda c, cidr=cidr: sweep.sweep(c, cidr)[1:3]))
     if config.DISCOVERY_SEEDFILE:
         sources.append(("seedfile", lambda c: seedfile.load(c, config.DISCOVERY_SEEDFILE)))
 
