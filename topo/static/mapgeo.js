@@ -172,6 +172,54 @@ function combineLinks(edges) {
     return { kept: kept, groups: groups };
 }
 
+// Devices connected the same way (constraint 75): the same neighbours, the same link types, and for a default route the same
+// direction. Left out: a device with an AS (it has its AS box), with no link, or with a link that is down or flapping (a
+// problem keeps its own line). nodes: [{id, asn}]; edges: [{from, to, layer, up, flapping}]. Returns [{ids, links: {other
+// node: [edges]}}] for 2 or more alike; a group next to a group already taken is left alone, so no line runs box to box.
+function sameWay(nodes, edges) {
+    var alike = {}, taken = {}, out = [];
+    nodes.forEach(function (n) {
+        if (String(n.id).indexOf('dev:') !== 0 || (n.asn !== null && n.asn !== undefined)) { return; }
+        var own = edges.filter(function (e) { return e.from === n.id || e.to === n.id; });
+        if (!own.length || own.some(function (e) { return e.up === false || e.flapping; })) { return; }
+        var key = own.map(function (e) {
+            var other = e.from === n.id ? e.to : e.from;
+            return other + ' ' + e.layer + (e.layer === 'default' ? (e.from === n.id ? ' out' : ' in') : '');
+        }).sort().join('|');
+        (alike[key] = alike[key] || []).push(n.id);
+    });
+    Object.keys(alike).sort().forEach(function (key) {
+        var ids = alike[key].sort(), links = {};
+        if (ids.length < 2) { return; }
+        edges.forEach(function (e) {
+            var mine = ids.indexOf(e.from) >= 0 ? e.to : (ids.indexOf(e.to) >= 0 ? e.from : null);
+            if (mine !== null) { (links[mine] = links[mine] || []).push(e); }
+        });
+        if (Object.keys(links).some(function (o) { return taken[o] || ids.indexOf(o) >= 0; })) { return; }
+        ids.forEach(function (id) { taken[id] = true; });
+        out.push({ ids: ids, links: links });
+    });
+    return out;
+}
+
+// The box round a group's nodes (rects: {id: rect}), or null when it would also hold, or touch, another node.
+function groupBox(ids, rects, pad) {
+    if (ids.some(function (id) { return !rects[id]; })) { return null; }
+    var box = ids.map(function (id) { return rects[id]; }).reduce(unionRect);
+    box = { left: box.left - pad, right: box.right + pad, top: box.top - pad, bottom: box.bottom + pad };
+    var others = Object.keys(rects).some(function (id) { return ids.indexOf(id) < 0 && rectsMeet(rects[id], box, 0); });
+    return others ? null : box;
+}
+
+// Where the straight line from a point to the middle of a box meets the box's edge.
+function boxEdge(from, box) {
+    var to = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, dx = to.x - from.x, dy = to.y - from.y;
+    var tx = dx > 0 ? (box.left - from.x) / dx : (dx < 0 ? (box.right - from.x) / dx : 0);
+    var ty = dy > 0 ? (box.top - from.y) / dy : (dy < 0 ? (box.bottom - from.y) / dy : 0);
+    var t = Math.max(0, Math.min(1, Math.max(tx, ty)));
+    return { x: from.x + dx * t, y: from.y + dy * t };
+}
+
 // The places of a tree layout (Hierarchical, Focus, one site of By site). order: the ids in breadth-first order;
 // depth[id]: hops from the root; parent[id]: the node that reached it. A row follows the mean x of the nodes above that a
 // node links to (opt.near; else its parent), so a branch stays together. A wide row (more than opt.maxCols columns) is wrapped into sub-rows: neighbours go in turn into
@@ -220,6 +268,47 @@ function keepOutOfAs(pos, asOf, rectOf, opt) {
             var way = free(id, d) ? d : free(id, -d) ? -d : 0;   // the nearer side wins; a tie goes right (down)
             if (way) { pos[id] = at(id, way); moved[id] = pos[id]; return; }
         }
+    });
+    return moved;
+}
+
+// After the two calls below and above moved nodes along a row, the rows under it still have their old order, and their links
+// cross. Row by row from the top, the nodes with no AS that hang from a row above swap places among themselves so they
+// stand in the order of those nodes, where links then cross less. No new places are made; nodes with an AS stay. edges: [{from, to}]; vertical = left to
+// right. Returns {id: {x, y}} for the nodes that changed place.
+function followAbove(pos, asOf, edges, vertical) {
+    var along = vertical ? 'x' : 'y', across = vertical ? 'y' : 'x', near = {}, rows = {}, moved = {};
+    edges.forEach(function (e) { (near[e.from] = near[e.from] || []).push(e.to); (near[e.to] = near[e.to] || []).push(e.from); });
+    function overs(id) {   // where the linked nodes of the rows above stand
+        return (near[id] || []).filter(function (o) { return pos[o] && pos[o][along] < pos[id][along] - 1; }).map(function (o) { return pos[o][across]; });
+    }
+    function above(id) {
+        var at = overs(id);
+        return at.length ? at.reduce(function (a, b) { return a + b; }, 0) / at.length : null;
+    }
+    function crossed(ids) {   // pairs of links into this order of a row that cross
+        var n = 0;
+        ids.forEach(function (id, i) {
+            ids.slice(i + 1).forEach(function (other) {
+                overs(id).forEach(function (x) { overs(other).forEach(function (y) { if (x > y) { n++; } }); });
+            });
+        });
+        return n;
+    }
+    Object.keys(pos).filter(function (id) { return asOf[id] === undefined; }).forEach(function (id) {
+        var k = Math.round(pos[id][along]);
+        (rows[k] = rows[k] || []).push(id);
+    });
+    Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }).forEach(function (k) {
+        var hung = rows[k].filter(function (id) { return above(id) !== null; }).sort(function (a, b) { return pos[a][across] - pos[b][across]; });
+        var slots = hung.map(function (id) { return pos[id]; }), from = {};
+        hung.forEach(function (id) { from[id] = above(id); });
+        var next = hung.slice().sort(function (a, b) { return from[a] - from[b] || pos[a][across] - pos[b][across]; });
+        if (crossed(next) >= crossed(hung)) { return; }   // only when links then cross less
+        next.forEach(function (id, i) {
+            if (hung[i] !== id) { moved[id] = slots[i]; }
+        });
+        Object.keys(moved).forEach(function (id) { if (hung.indexOf(id) >= 0) { pos[id] = moved[id]; } });
     });
     return moved;
 }
@@ -477,7 +566,9 @@ function arrivalTags(edges, hostnames) {
 // Link labels that do not cover each other. items: [{id, w, h, spots: [{x, y}]}], most important first, spots best first;
 // obstacles: boxes no label should cover (nodes with their names, area titles). Each label takes the first spot that is
 // free, else the one covering the least. An item with a gap wants that much clear between itself and the other labels too:
-// the first of its spots that has it wins (they are nearest the line first), else the first free one. Returns {id: box}.
+// the first of its spots that has it wins, else the first free one. A gap is not worth a label far from its line: only spots
+// within GAP_REACH label heights of the first GAP_ON_LINE ones (the places on the line) count for it. Returns {id: box}.
+var GAP_ON_LINE = 7, GAP_REACH = 4;
 function placeLabels(items, obstacles) {
     var taken = obstacles.slice(), labels = [], out = {};
     function covered(box, list) {
@@ -489,13 +580,18 @@ function placeLabels(items, obstacles) {
     }
     items.forEach(function (it) {
         var best = null, roomy = null, gap = it.gap || 0;
+        function byLine(p) {
+            return it.spots.slice(0, GAP_ON_LINE).some(function (q) {
+                return Math.abs(p.y - q.y) <= GAP_REACH * it.h && Math.abs(p.x - q.x) <= it.w / 2 + GAP_REACH * it.h;
+            });
+        }
         for (var i = 0; i < it.spots.length; i++) {
             if (roomy || (best && best.cover === 0 && !gap)) { break; }
             var p = it.spots[i];
             var box = { left: p.x - it.w / 2, right: p.x + it.w / 2, top: p.y - it.h / 2, bottom: p.y + it.h / 2 };
             var cover = covered(box, taken);
             if (!best || cover < best.cover) { best = { box: box, cover: cover }; }
-            if (gap && cover === 0 &&
+            if (gap && cover === 0 && byLine(p) &&
                 !covered({ left: box.left - gap, right: box.right + gap, top: box.top - gap, bottom: box.bottom + gap }, labels)) { roomy = box; }
         }
         var chosen = roomy || (best && best.box);
@@ -549,7 +645,7 @@ function spreadFree(ids, pos) {
 }
 
 if (typeof module !== 'undefined') {
-    module.exports = { arrivalTags: arrivalTags, spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
+    module.exports = { sameWay: sameWay, groupBox: groupBox, boxEdge: boxEdge, followAbove: followAbove, arrivalTags: arrivalTags, spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
                        curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
                        treeRows: treeRows, separateAsBoxes: separateAsBoxes, keepOutOfAs: keepOutOfAs, homeGroups: homeGroups,

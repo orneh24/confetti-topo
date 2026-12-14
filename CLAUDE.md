@@ -952,7 +952,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     then `keepOutOfAs` takes the boxes `asAreas` draws, which only the nodes that have an AS make and which no longer move, and moves each node with no AS that meets one (grown by the pad and room for the
     title) along its row (its column, left to right) to the nearest clear place, at most 1500 px; one with no free place stays. Nothing else
     moves, the places are never saved (`treeOn`), a second run changes nothing, and toggling AS areas in a tree layout lays it out
-    again. Free (Tidy AS areas) and By site are not touched. Checked by R81.
+    again. Free (Tidy AS areas) and By site are not touched. Then the nodes with no AS in the rows below
+    swap places so they stand in the order of the nodes above, where links then cross less (`followAbove`, R93). Checked by R81.
 
 64. **A device with no known platform is only pinged.** `identity._create_device` gives a new device `unknown` for role, vendor and platform
     when the source names none (manual add, sweep, seed file, LLDP crawl). `platform='unknown'` is never claimed by the poller, Poll now and
@@ -1021,6 +1022,12 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     label like any other (Labels Off hides it, a click picks the link); no line or node moves. LLDP and subnet links name
     no address. Not in Compare or on a site bundle. Checked by R92.
 
+75. **Devices connected the same way share a box, and no problem is hidden in it.** Two or more devices with the same
+    neighbours, link types and default-route direction get a dotted box and one line per neighbour (`sameWay` / `groupBox`
+    in `mapgeo.js`, `applyGroups` / `drawGroups` in topology.html); their own lines are hidden and listed by a click on the
+    drawn one. Not for a device with an AS, no link, or a down or flapping link; no box when another node would be in it
+    (saved places never move); not in Compare or across a site bundle. Nothing is stored. Checked by R94.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -1048,7 +1055,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); R87 and R88 are constraints 69 and 70 (SNMP data and rates, link traffic); R89 is constraint 71 (add an unknown node as a device); R90 is constraint 72 (a device's own link types); R91 is constraint 73 (a readable map); R92 is constraint 74 (address tags at link ends); the next constraint (75) takes `R93`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); R87 and R88 are constraints 69 and 70 (SNMP data and rates, link traffic); R89 is constraint 71 (add an unknown node as a device); R90 is constraint 72 (a device's own link types); R91 is constraint 73 (a readable map); R92 is constraint 74 (address tags at link ends); R93 is more of constraint 63 (the rows below follow a moved node); R94 is constraint 75 (boxes for devices connected the same way); the next constraint (76) takes `R95`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

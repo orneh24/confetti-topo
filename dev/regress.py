@@ -3847,6 +3847,8 @@ const two = (spots2) => geo.placeLabels([{ id: 'a', w: 100, h: 14, gap: 14, spot
                                           { id: 'b', w: 100, h: 14, gap: 14, spots: spots2 }], []);
 const g = two([{ x: 0, y: 16 }, { x: 0, y: 40 }]);
 if (g.b.top - g.a.bottom < 14) { bad.push('labels must stand a gap apart where there is a spot for it'); }
+const far = two([{ x: 0, y: 16 }, { x: 0, y: 17 }, { x: 0, y: 18 }, { x: 0, y: 19 }, { x: 0, y: 20 }, { x: 0, y: 21 }, { x: 0, y: 22 }, { x: 0, y: 400 }]);
+if (far.b.top !== 9) { bad.push('a gap is not worth a label far from its line'); }
 const tight = two([{ x: 0, y: 16 }]);
 if (!tight.b || tight.b.top !== 9) { bad.push('with no roomy spot the free one is taken'); }
 console.log(JSON.stringify([...new Set(bad)]));
@@ -3864,7 +3866,7 @@ console.log(JSON.stringify([...new Set(bad)]));
     need("network.on('afterDrawing', drawLinkLabels)" in page and "label: '',                  // the page draws" in page,
          "topology.html: the page, not vis, must draw the link labels", p)
     need("it.gap = it.size + 4;" in page, "topology.html: link labels must ask for a gap", p)
-    need("placeLabels(items, nodes.concat(titleRects(pos)))" in page, "topology.html: labels must keep off nodes and area titles", p)
+    need("placeLabels(items, nodes.concat(titleRects(pos), groupTagRects))" in page, "topology.html: labels must keep off nodes and area titles", p)
     need("labelAt(params.pointer.canvas)" in page, "topology.html: a click on a label must pick its link", p)
     return p
 
@@ -5415,6 +5417,51 @@ if (peer.map((t) => t.node).join() !== 'dev:2,dev:2') { bad.push('the address be
 """, "r92.js", geo_names=("arrivalTags",))
     need("arrivalItems(ctx, pos)" in page and "items = tags.concat(arrive, items);" in page, "topology.html: the address tags must be placed", p)
     need("hit.at ? String(hit.e.id) : hit.id" in page, "topology.html: a click on a tag picks its link", p)
+    return p
+
+
+@check("R93", "after a tree layout moves a node out of an AS box, the row under it follows, so links do not cross")
+def _():
+    # Constraint 63.
+    page, p = _page_node((), r"""
+const pos = { p: { x: -380, y: 0 }, q: { x: -170, y: 0 }, r: { x: -170, y: 200 }, s: { x: 0, y: 200 }, t: { x: 170, y: 200 }, lone: { x: 400, y: 200 } };
+const links = [{ from: 'q', to: 'r' }, { from: 'q', to: 's' }, { from: 'p', to: 't' }];
+followAbove(pos, { q: 65000 }, links, false);
+if (!(pos.t.x === -170 && pos.r.x === 0 && pos.s.x === 170)) { bad.push('the row must take the order of the nodes above: ' + JSON.stringify(pos)); }
+if (pos.lone.x !== 400 || pos.p.x !== -380 || pos.q.x !== -170) { bad.push('nodes with nothing above, and the rows above, stay'); }
+if (Object.keys(followAbove(pos, { q: 65000 }, links, false)).length) { bad.push('a second run moved nodes'); }
+const lr = { p: { x: 0, y: -100 }, q: { x: 0, y: 100 }, a: { x: 200, y: -100 }, b: { x: 200, y: 100 } };
+followAbove(lr, {}, [{ from: 'p', to: 'b' }, { from: 'q', to: 'a' }], true);
+if (!(lr.b.y === -100 && lr.a.y === 100)) { bad.push('left to right: the column follows'); }
+""", "r93.js", geo_names=("followAbove",))
+    need("followAbove(tree, asOf, data.edges, layoutMode === 'tree-lr');" in page, "topology.html: the rows below must follow", p)
+    return p
+
+
+@check("R94", "devices connected the same way get one box and one line; a problem, an AS or a node in the way keeps them apart")
+def _():
+    # Constraint 75.
+    page, p = _page_node((), r"""
+const n = (id, asn) => ({ id: id, asn: asn });
+const e = (from, to, extra) => Object.assign({ from: from, to: to, layer: 'lldp' }, extra || {});
+const nodes = [n('dev:1'), n('dev:2'), n('dev:3'), n('dev:4'), n('dev:5'), n('dev:6', 65000), n('dev:7', 65000), n('ghost:x')];
+const two = [e('dev:1', 'dev:2'), e('dev:1', 'dev:3')];
+const g = sameWay(nodes, two);
+if (g.length !== 1 || g[0].ids.join() !== 'dev:2,dev:3' || g[0].links['dev:1'].length !== 2) { bad.push('two alike must be one group: ' + JSON.stringify(g)); }
+if (sameWay(nodes, [two[0], e('dev:1', 'dev:3', { up: false })]).length) { bad.push('a down link keeps its own line'); }
+if (sameWay(nodes, two.concat(e('dev:4', 'dev:3'))).length) { bad.push('a device with one link more is not alike'); }
+if (sameWay(nodes, [e('dev:1', 'dev:2'), e('dev:1', 'dev:3', { layer: 'ospf' })]).length) { bad.push('another link type is not alike'); }
+if (sameWay(nodes, [e('dev:2', 'dev:1', { layer: 'default' }), e('dev:1', 'dev:3', { layer: 'default' })]).length) { bad.push('routes the other way are not alike'); }
+if (sameWay(nodes, [e('dev:1', 'dev:6'), e('dev:1', 'dev:7')]).length) { bad.push('a device with an AS has its AS box'); }
+const at = (x) => ({ left: x, right: x + 40, top: 0, bottom: 40 });
+if (!groupBox(['a', 'b'], { a: at(0), b: at(100), c: at(400) }, 10)) { bad.push('members side by side get a box'); }
+if (groupBox(['a', 'b'], { a: at(0), b: at(200), c: at(100) }, 10)) { bad.push('no box round a node that is no member'); }
+const end = boxEdge({ x: 50, y: -100 }, { left: 0, right: 100, top: 0, bottom: 40 });
+if (end.x !== 50 || end.y !== 0) { bad.push('the line ends on the edge of the box: ' + JSON.stringify(end)); }
+""", "r94.js", geo_names=("sameWay", "groupBox", "boxEdge"))
+    need("applyGroups();" in page and "drawGroups(ctx);" in page and "groupLineAt(params.pointer.canvas)" in page,
+         "topology.html: the groups must be worked out, drawn and clickable", p)
+    need("if (e.hidden || !e.mapLabel" in page, "topology.html: a hidden link has no label", p)
     return p
 
 

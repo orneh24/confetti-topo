@@ -234,6 +234,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="row"><span class="ln" style="border-color:var(--green)"></span>Default route: arrow points at the next hop's device</div>
         <div class="row"><span class="ln" style="border-color:var(--orange)"></span>Connected: devices with an address in the same subnet (3 or more meet at a small subnet dot)</div>
         <div class="row"><span class="ln" style="border-top-width:0"></span>A small tag such as .2.2 at the end of a link: the address the link arrives at, on a device reached on more than one</div>
+        <div class="row"><span class="ln" style="border-style:dotted;border-color:var(--text-dim)"></span>Dotted box: devices connected the same way, with one line to the box; click the line for each link</div>
         <div class="row"><span class="ln" style="border-color:var(--text-dim);border-top-width:3px"></span>Combine links: several links between the same two nodes with no problem reported. The tags on it name each kind (VPN, DEF default route, NET same subnet) in its colour; click it for each link</div>
         <div class="row"><span class="ln" style="border-color:var(--yellow);border-top-style:dotted"></span>BGP session that is flapping (went down and up again several times in the last hour)</div>
         <div class="row"><span class="ln" style="border-color:var(--red);border-top-style:dashed"></span>BGP/OSPF session that is not Established / FULL, an IPsec tunnel that is down, or a cable or subnet port that is down</div>
@@ -605,6 +606,7 @@ var lanesAsked = false;
 function fitLanes() {
     lanesAsked = false;
     if (!network || !edgeSet) { return; }
+    applyGroups();
     var pos = network.getPositions(), changed = [], all = edgeSet.get(), bows = bowOffsets(all, pos, bowAlong(), nameHalves());
     all.forEach(function (e) {
         e.bow = bows[e.id];
@@ -704,7 +706,7 @@ function layoutLabels(ctx) {
     }).filter(Boolean);
     nodes.forEach(function (b) { key += [b.left, b.top, b.right, b.bottom].map(Math.round).join(' ') + ';'; });
     edgeSet.get().forEach(function (e) {
-        if (!e.mapLabel || !pos[e.from] || !pos[e.to]) { return; }
+        if (e.hidden || !e.mapLabel || !pos[e.from] || !pos[e.to]) { return; }
         var bundle = String(e.id).indexOf('bundle|') === 0;
         var big = !bundle && bigLabel(e.id, e.from, e.to);
         // Tags and traffic rates grow like names and bundle counts, so a fitted map still says them.
@@ -752,7 +754,7 @@ function layoutLabels(ctx) {
         });
     });
     items = tags.concat(arrive, items);   // the names asked for, then the addresses at the link ends, then the link labels
-    var boxes = placeLabels(items, nodes.concat(titleRects(pos)));
+    var boxes = placeLabels(items, nodes.concat(titleRects(pos), groupTagRects));
     items.forEach(function (it) {
         it.box = boxes[it.id];
         if (it.node) {   // a name that could not stay by its icon points back to it
@@ -941,6 +943,112 @@ function bundleEdge(key, list) {
 var COMBINE_KEY = 'confetti-topo-combine-links';
 var CROWDED_LINKS = 3;   // more links than this per device: Combine links starts on
 var combinedMembers = {};   // combined line id -> the links in it
+
+// Devices connected the same way (sameWay, constraint 75): a dotted box round them and one line from each neighbour to the
+// box, in place of one line per device. vis cannot end a link on a box, so the page hides the members' links and draws it.
+// Worked out again after every draw that may have moved a node; no box when another node would be in it.
+var sameGroups = [], groupBoxes = [], groupLines = {}, groupTagRects = [], GROUP_PAD = 14;
+function linkList(id) { return combinedMembers[id] || (groupLines[id] && groupLines[id].links); }
+function applyGroups() {
+    var rects = {}, hide = {}, boxes = [], lines = {};
+    if (sameGroups.length) {
+        nodeSet.getIds().forEach(function (id) { if (!nodeSet.get(id).hidden) { rects[id] = network.getBoundingBox(id); } });
+    }
+    var drawnAs = {};
+    Object.keys(combinedMembers).forEach(function (id) { combinedMembers[id].forEach(function (e) { drawnAs[edgeKey(e)] = id; }); });
+    sameGroups.forEach(function (g) {
+        var box = groupBox(g.ids, rects, GROUP_PAD);
+        var all = Object.keys(g.links).reduce(function (list, o) { return list.concat(g.links[o]); }, []);
+        // A link inside a site bundle stays there.
+        if (!box || all.some(function (e) { return !edgeSet.get(drawnAs[edgeKey(e)] || edgeKey(e)); })) { return; }
+        boxes.push(box);
+        all.forEach(function (e) { hide[drawnAs[edgeKey(e)] || edgeKey(e)] = true; });
+        Object.keys(g.links).forEach(function (other) {
+            lines['group-line|' + other + '|' + g.ids.join()] = { other: other, box: box, ids: g.ids, links: g.links[other] };
+        });
+    });
+    groupBoxes = boxes;
+    groupLines = lines;
+    var changed = edgeSet.get().filter(function (e) { return !!e.hidden !== !!hide[e.id]; })
+        .map(function (e) { return { id: e.id, hidden: !!hide[e.id] }; });
+    if (changed.length) { edgeSet.update(changed); }
+}
+
+function drawGroups(ctx) {
+    groupTagRects = [];
+    if (!groupBoxes.length) { return; }
+    var pos = network.getPositions(), scale = network.getScale();
+    ctx.save();
+    ctx.setLineDash([3, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = themeColor('--text-dim');
+    groupBoxes.forEach(function (b) {
+        ctx.beginPath();
+        ctx.roundRect(b.left, b.top, b.right - b.left, b.bottom - b.top, 12);
+        ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    Object.keys(groupLines).forEach(function (id) {
+        var g = groupLines[id], a = pos[g.other], node = nodeSet.get(g.other);
+        if (!a || !node) { return; }
+        var end = boxEdge(a, g.box), layers = {};
+        g.links.forEach(function (e) { layers[e.bgp_type === 'ebgp' ? 'ebgp' : e.layer] = true; });
+        var kinds = Object.keys(layers);
+        var colour = kinds.length > 1 ? themeColor('--text-dim')
+            : (kinds[0] === 'ebgp' ? themeColor('--purple') : layerColors()[kinds[0]] || themeColor('--gray'));
+        ctx.globalAlpha = Math.max.apply(null, g.ids.map(function (m) { return edgeOpacity(g.other, m); }));
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = (kinds.length > 1 || kinds[0] === 'ebgp' || kinds[0] === 'ipsec' ? 2.5 : 1) * lineScale();
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(end.x, end.y);
+        ctx.stroke();
+        // The default route's arrow, when they all point the same way.
+        var routes = g.links.filter(function (e) { return e.layer === 'default'; });
+        var toOther = routes.length && routes.every(function (e) { return e.to === g.other; });
+        var toBox = routes.length && routes.every(function (e) { return e.from === g.other; });
+        var len = Math.hypot(end.x - a.x, end.y - a.y) || 1, ux = (end.x - a.x) / len, uy = (end.y - a.y) / len;
+        if (toOther || toBox) {
+            var way = toOther ? -1 : 1, out = iconReach(node) + 10;
+            var tip = toOther ? { x: a.x + ux * out, y: a.y + uy * out } : end;
+            ctx.fillStyle = colour;
+            ctx.beginPath();
+            ctx.moveTo(tip.x, tip.y);
+            ctx.lineTo(tip.x - way * ux * 12 - uy * 5, tip.y - way * uy * 12 + ux * 5);
+            ctx.lineTo(tip.x - way * ux * 12 + uy * 5, tip.y - way * uy * 12 - ux * 5);
+            ctx.fill();
+        }
+        // Sessions and tunnels say so, and so does a line of several kinds, as a combined line does.
+        var size = wantedSize(10);
+        if (labelMode !== 'off' && (kinds.length > 1 || kinds[0] !== 'lldp' && kinds[0] !== 'default' && kinds[0] !== 'connected') && size * scale >= LABEL_MIN_PX) {
+            var text = protocolTags(g.links).map(function (t) { return t.text; }).join('  ');
+            ctx.font = size + LABEL_FACE;
+            var w = ctx.measureText(text).width + 4 * LABEL_PAD, h = size + 4;
+            var r = { left: (a.x + end.x - w) / 2, top: (a.y + end.y - h) / 2 };
+            r.right = r.left + w;
+            r.bottom = r.top + h;
+            groupTagRects.push(r);
+            ctx.fillStyle = themeColor('--bg');
+            ctx.fillRect(r.left, r.top, w, h);
+            ctx.fillStyle = themeColor('--text');
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        }
+    });
+    ctx.restore();
+}
+
+// The group line at a point of the map, or null.
+function groupLineAt(p) {
+    var pos = network.getPositions(), near = 8 / network.getScale();
+    return Object.keys(groupLines).filter(function (id) {
+        var a = pos[groupLines[id].other], b = a && boxEdge(a, groupLines[id].box);
+        if (!b) { return false; }
+        var dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= near;
+    })[0] || null;
+}
 function combinePicked() {
     try { return localStorage.getItem(COMBINE_KEY) !== null; } catch (e) { return false; }
 }
@@ -1480,7 +1588,8 @@ function treePositions(data, masterId, options) {
     var byId = {};
     data.nodes.forEach(function (n) { byId[n.id] = n; });
     if (!byId[masterId]) { return null; }
-    var name = function (id) { return (byId[id].label || id).toLowerCase(); };
+    var lead = (options && options.lead) || {};   // devices that get one box stand next to each other
+    var name = function (id) { var own = (byId[id].label || id).toLowerCase(); return lead[id] ? lead[id] + '\n' + own : own; };
     var adj = {};
     data.edges.forEach(function (e) {
         (adj[e.from] = adj[e.from] || []).push(e.to);
@@ -2108,7 +2217,15 @@ function load() {
         renderDeviceList();
         data = groupUnknown(hideFiltered(data));
         var root = treeRoot(data);
-        var tree = root ? treePositions(data, root, layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260, subGap: lrSubGap(data) } : null) : null;
+        sameGroups = comparing ? [] : sameWay(data.nodes, data.edges);
+        var lead = {};
+        sameGroups.forEach(function (g) {
+            var first = data.nodes.filter(function (n) { return n.id === g.ids[0]; })[0];
+            g.ids.forEach(function (id) { lead[id] = String(first.label || first.id).toLowerCase(); });
+        });
+        var treeOpt = layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260, subGap: lrSubGap(data) } : {};
+        treeOpt.lead = lead;
+        var tree = root ? treePositions(data, root, treeOpt) : null;
         var treeChanged = false;
         if (tree) {
             var along = layoutMode === 'tree-lr' ? 'x' : 'y', room = mapRoom();
@@ -2122,6 +2239,7 @@ function load() {
             var asOpt = { pad: AS_PAD, vertical: layoutMode === 'tree-lr', room: treeRoom(tree, layoutMode === 'tree-lr', room.w, room.h) };
             separateAsBoxes(tree, asOf, asRect, asOpt);   // neighbouring AS boxes in one row first: it moves nodes the next call sees
             keepOutOfAs(tree, asOf, asRect, asOpt);
+            followAbove(tree, asOf, data.edges, layoutMode === 'tree-lr');   // the rows below follow what was moved
             // Spread sideways, the zoom is set by the width: the rows take up the height that then is left.
             var again = treeStretch(tree, along === 'x', room.w, room.h);
             Object.keys(tree).forEach(function (id) { tree[id][along] *= again; });
@@ -2324,10 +2442,11 @@ function load() {
         network.on('click', function (params) {
             ctxMenu.close();
             // A click on a label picks its link, also where the label lies over another line.
-            var link = labelAt(params.pointer.canvas) || (params.edges.length ? String(params.edges[0]) : null);
+            var link = labelAt(params.pointer.canvas) || (params.edges.length ? String(params.edges[0]) : null) ||
+                groupLineAt(params.pointer.canvas);
             if (params.nodes.length) { showNodePanel(params.nodes[0]); }
             else if (link && link.indexOf('name|') === 0) { showNodePanel(link.slice(5)); network.selectNodes([link.slice(5)]); }
-            else if (link && link.indexOf('combined|') === 0) { showCombinedPanel(link); }
+            else if (link && (link.indexOf('combined|') === 0 || link.indexOf('group-line|') === 0)) { showCombinedPanel(link); }
             else if (link && link.indexOf('bundle|') === 0) { openBundle(link.slice(7)); }
             else if (link) { showLinkPanel(link); }
             else { closeNodePanel(); closeLinkPanel(); }
@@ -2891,6 +3010,7 @@ function drawMapAreas(ctx) {
     if (cmpGrouped) { drawCompareAreas(ctx); return; }
     if (layoutMode === 'site' && !treeOn) { drawSiteAreas(ctx); }
     drawAsAreas(ctx);
+    drawGroups(ctx);
 }
 
 // A box title grows when zoomed out, like a device name, as far as the box is wide enough for it.
@@ -3448,7 +3568,7 @@ function refreshCards() {
     var linkPanel = document.getElementById('link-panel'), nodePanel = document.getElementById('node-panel');
     if (selectedLink && linkPanel.style.display === 'block' && !cardBusy(linkPanel)) {
         var top = linkPanel.scrollTop, id = selectedLink;
-        if (combinedMembers[id]) { showCombinedPanel(id); }
+        if (linkList(id)) { showCombinedPanel(id); }
         else if (!cardLink) { closeLinkPanel(); }
         else {
             // A combined line that is no more (a link of it went down): show the pair's first link, a problem before the rest.
@@ -3477,6 +3597,8 @@ function keepClear(point) {
 }
 // The middle of a drawn link, for keepClear.
 function linkMiddle(id) {
+    var g = groupLines[id];
+    if (g) { var a = network.getPositions()[g.other], b = boxEdge(a, g.box); return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
     var e = edgeSet && edgeSet.get(id);
     if (!e) { return null; }
     var pos = network.getPositions();
@@ -3626,7 +3748,7 @@ var LINK_FIELDS = {
 var COMBINED_STATE = { lldp: 'cable seen', bgp: 'up', ospf: 'up', ipsec: 'up', default: 'route', connected: 'same subnet' };
 
 function showCombinedPanel(edgeId) {
-    var list = combinedMembers[edgeId];
+    var list = linkList(edgeId), group = groupLines[edgeId];
     if (!list) { return; }
     delete document.getElementById('link-panel').dataset.dirty;
     closeNodePanel();
@@ -3635,8 +3757,10 @@ function showCombinedPanel(edgeId) {
     rawData.nodes.forEach(function (n) { label[n.id] = n.label; });
     var from = list[0].from, to = list[0].to;
     cardLink = { from: from, to: to, layer: null, key: edgeId, at: 0 };
-    document.getElementById('lp-title').textContent = 'Combined links';
-    document.getElementById('lp-sub').textContent = (label[from] || from) + '  <->  ' + (label[to] || to);
+    document.getElementById('lp-title').textContent = group ? 'Links to the box' : 'Combined links';
+    document.getElementById('lp-sub').textContent = group
+        ? (label[group.other] || group.other) + '  <->  ' + group.ids.map(function (m) { return label[m] || m; }).join(', ')
+        : (label[from] || from) + '  <->  ' + (label[to] || to);
     var info = document.getElementById('lp-info');
     info.textContent = '';
     addRow(info, 'links', list.length + ' (' + protocolList(list) + ')');
