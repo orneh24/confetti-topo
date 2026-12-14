@@ -5320,6 +5320,67 @@ if (addBody(lldp, '192.0.2.7', '', false, false).hostname !== 'sw-9' || 'hostnam
     return p
 
 
+@check("R90", "a device's own link types: hiding wins, then showing, then the toolbar; a subnet and unknown nodes follow")
+def _():
+    # Constraint 72.
+    page, p = _page_node(("ownLayer", "wantedLayers", "applyNodeLayers"), r"""
+var partial = false;
+function lldpPartial() { return partial; }
+var nodeLayers = { 'dev:1': { lldp: true, connected: true }, 'dev:2': { bgp: false } };
+const node = (id, extra) => Object.assign({ id: id }, extra || {});
+const data = { positions: { a: 1 }, nodes: [node('dev:1'), node('dev:2'), node('dev:3'), node('subnet:x', { device_type: 'subnet' }),
+                       node('ghost:lldp:a', { ghost: true }), node('ghost:peer:b', { ghost: true })],
+  edges: [{ layer: 'lldp', from: 'dev:1', to: 'dev:3' }, { layer: 'lldp', from: 'dev:2', to: 'ghost:lldp:a' },
+          { layer: 'bgp', from: 'dev:2', to: 'ghost:peer:b' }, { layer: 'bgp', from: 'dev:1', to: 'dev:3' },
+          { layer: 'connected', from: 'dev:1', to: 'subnet:x' }, { layer: 'connected', from: 'dev:3', to: 'subnet:x' }] };
+const out = applyNodeLayers(data, ['bgp']);
+const links = out.edges.map(e => e.layer + ' ' + e.from + ' ' + e.to).join('|');
+if (links !== 'lldp dev:1 dev:3|bgp dev:1 dev:3|connected dev:1 subnet:x|connected dev:3 subnet:x') { bad.push('links: ' + links); }
+const ids = out.nodes.map(n => n.id).join(' ');
+if (ids !== 'dev:1 dev:2 dev:3 subnet:x') { bad.push('a node without a link goes, a device stays: ' + ids); }
+if (out.positions.a !== 1) { bad.push('the rest of the answer is kept'); }
+if (wantedLayers(['bgp']).join() !== 'bgp,lldp,connected') { bad.push('layers asked for: ' + wantedLayers(['bgp']).join()); }
+partial = true;
+nodeLayers = {};
+if (wantedLayers(['bgp']).join() !== 'bgp,lldp') { bad.push('Partial needs the cables: ' + wantedLayers(['bgp']).join()); }
+const cables = () => applyNodeLayers(data, ['bgp']).edges.filter(e => e.layer === 'lldp').map(e => e.from + ' ' + e.to).join('|');
+// dev:1, dev:2 and dev:3 have BGP: no cable. Without the default BGP nobody does, and an unknown node never counts.
+if (cables() !== '') { bad.push('Partial: a device with another link shows no cable: ' + cables()); }
+data.edges.push({ layer: 'lldp', from: 'dev:1', to: 'dev:4' });
+data.nodes.push(node('dev:4'));
+if (cables() !== 'dev:1 dev:4') { bad.push('Partial: a device with no other link shows its cable: ' + cables()); }
+nodeLayers = { 'dev:4': { lldp: false } };
+if (cables() !== '') { bad.push('Partial: a device that switched cables off keeps them off'); }
+""", "nodelayers_check.js")
+    need("network.on('afterDrawing', drawNodeLayerMarks)" in page, "topology.html: a device with its own link types must be marked", p)
+    need("own link types on " in page, "topology.html: the FILTERED box must say so", p)
+    need("label: 'Link types\\u2026'" in page and "disabled: !isDevice },\n            { label: 'Rename" in page.replace("\r", ""), "topology.html: the right-click item", p)
+    return p
+
+
+@check("R91", "a tree uses the spare height, AS titles find a corner clear of the nodes, Ctrl+F finds a device")
+def _():
+    # Constraint 73.
+    page, p = _page_node(("treeStretch", "asTitleSpot"), r"""
+var AS_PAD = 10, CHAR_W = 0.6, TREE_STRETCH_MAX = 1.75, TREE_EDGE_W = 180, TREE_EDGE_H = 140;
+const wide = { a: { x: 0, y: 0 }, b: { x: 900, y: 0 }, c: { x: 0, y: 400 } };
+const f = treeStretch(wide, false, 1100, 1000);
+if (!(f > 1.5 && f <= 1.75)) { bad.push('a wide tree in a high window spreads its rows: ' + f); }
+if (treeStretch(wide, false, 1100, 500) !== 1) { bad.push('no spare height, no stretch'); }
+if (treeStretch({ a: { x: 0, y: 0 } }, false, 1100, 1000) !== 1) { bad.push('one row is left alone'); }
+function rectsMeet(a, b, m) { return a.left < b.right + m && b.left < a.right + m && a.top < b.bottom + m && b.top < a.bottom + m; }
+const part = { box: { left: 0, right: 200, top: 100, bottom: 200 } }, title = { size: 10, text: 'AS 65000' };
+const free = asTitleSpot(part, title, []);
+if (free.left !== -4 || free.top !== 82) { bad.push('top left when nothing is in the way: ' + JSON.stringify(free)); }
+const node = { left: -10, right: 60, top: 70, bottom: 110 };
+if (rectsMeet(asTitleSpot(part, title, [node]), node, 0)) { bad.push('the title moves off a node'); }
+""", "r91.js")
+    need("network.on('afterDrawing', drawAsTitles)" in page and "size: (n.ghost ? 14 : 24) * iconScale()" in page, "topology.html: titles over links, icon sizes", p)
+    need("String(ev.key).toLowerCase() !== 'f'" in page and 'id="icon-size-sel"' in page, "topology.html: Ctrl+F and the Size list", p)
+    need("data.edges.length > CROWDED_LINKS * devCount" in page, "topology.html: a crowded map combines links unless chosen", p)
+    return p
+
+
 shutil.rmtree(TMP, ignore_errors=True)
 
 results.sort(key=lambda r: (len(r[1]), r[1]))

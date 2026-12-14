@@ -905,6 +905,9 @@ button.primary:hover { color: var(--bg); filter: brightness(1.15); }
 /* Topology: a layer switched off stays in place, dashed and dimmed. Written with extra specificity so the
    layouts that restyle every button (Retro 95, MS-DOS, CRT) do not hide it. */
 :root .filters button[data-layer]:not(.active) { border-style: dashed; opacity: 0.65; }
+/* LLDP's third state: between on and off. */
+:root .filters button[data-layer].partial { opacity: 1; border-color: var(--yellow); border-width: 2px; }
+.filters button.partial::before { content: "\25D0  "; }
 
 /* Right-click menu and its short message (static/ctxmenu.js). Colours come from the theme variables. */
 .ctx-menu { position: fixed; z-index: 1000; display: none; min-width: 200px; background: var(--bg-card); border: 1px solid var(--text-dim);

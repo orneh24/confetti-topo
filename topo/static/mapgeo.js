@@ -230,7 +230,7 @@ function keepOutOfAs(pos, asOf, rectOf, opt) {
 // that spans rows is never pulled about, and two such boxes are left as they are. The nodes of that line from the box on (to the
 // box) all move by the same amount, so the row keeps its order and spacing. Same arguments as keepOutOfAs; returns {id: {x, y}}
 // for the nodes moved; stops after 60 rounds. A push that would put a node with an AS inside a box of another AS is not made.
-var AS_SEP_ROOM = 10;
+var AS_SEP_ROOM = 36;   // map units left between the drawn boxes: enough to see that they are two
 function separateAsBoxes(pos, asOf, rectOf, opt) {
     var o = Object.assign({ pad: 10, vertical: false }, opt || {});
     var lo = o.vertical ? 'top' : 'left', hi = o.vertical ? 'bottom' : 'right';
@@ -261,7 +261,7 @@ function separateAsBoxes(pos, asOf, rectOf, opt) {
             for (var b = a + 1; b < parts.length && !found; b++) {
                 var first = parts[a].box[lo] <= parts[b].box[lo] ? parts[a] : parts[b], second = first === parts[a] ? parts[b] : parts[a];
                 var gap = second.box[lo] - first.box[hi], sig = first.ids.join() + '|' + second.ids.join();
-                if (!skip[sig] && String(first.asn) !== String(second.asn) && gap < 2 * o.pad && second.box[lo] > first.box[lo] &&
+                if (!skip[sig] && String(first.asn) !== String(second.asn) && gap < 2 * o.pad + AS_SEP_ROOM - 0.5 && second.box[lo] > first.box[lo] &&
                     first.box[clo] < second.box[chi] && second.box[clo] < first.box[chi] && (oneLine(second) || oneLine(first))) {
                     found = oneLine(second) ? { box: second.box, by: 2 * o.pad + AS_SEP_ROOM - gap, right: true, sig: sig }
                                             : { box: first.box, by: -(2 * o.pad + AS_SEP_ROOM - gap), right: false, sig: sig };

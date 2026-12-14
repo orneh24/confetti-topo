@@ -1,5 +1,12 @@
 # confetti-topo — handoff
 
+## Readable map, link types per device, LLDP Partial (2026-12-14)
+
+- Hierarchical spreads into the window, AS titles sit over links, icon Size list, Ctrl+F, link types per device,
+  LLDP Partial, Device ID on the card (constraints 72, 73; R90, R91). Checked by a browser sweep on the production map
+  (tree layouts only) and the mock lab. Left: in Free, a never-arranged map can still have AS boxes over each other,
+  and places saved at Medium can touch with Large icons (Re-arrange or drag).
+
 ## Add an unknown node as a device, tighter toolbar (2026-12-14)
 
 - Topology: right-click an unknown node, or its card, "Add as managed device..." (constraint 71, R89). Verified in a

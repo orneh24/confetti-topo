@@ -38,12 +38,12 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
 /* Right side: every known device, one row each; click a row to select it on the map. */
 .link-bad { color: var(--red); font-weight: bold; }
 .link-flap { color: var(--yellow); font-weight: bold; }
-.dev-list { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 240px; z-index: 5; display: flex; flex-direction: column;
-    font-size: 12px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; }
-.dev-list h3 { margin: 0; padding: 6px 10px; font-size: 12px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+.dev-list { position: absolute; top: 12px; right: 12px; bottom: 12px; width: 200px; z-index: 5; display: flex; flex-direction: column;
+    font-size: 11px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; }
+.dev-list h3 { margin: 0; padding: 5px 8px; font-size: 11px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
 .dev-list input { margin: 6px 8px; padding: 3px 6px; font: inherit; flex: 0 0 auto; }
 .dev-list .dev-rows { overflow-y: auto; flex: 1 1 auto; }
-.dev-row { display: flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer; border-bottom: 1px solid var(--border-soft); }
+.dev-row { display: flex; align-items: center; gap: 5px; padding: 3px 8px; cursor: pointer; border-bottom: 1px solid var(--border-soft); }
 .dev-row:hover, .dev-row:focus { background: var(--bg-hover); outline: none; }
 .dev-row.sel { background: var(--yellow-bg); font-weight: bold; }
 .dev-row .dot { flex: 0 0 9px; height: 9px; border-radius: 50%; background: var(--gray); }
@@ -51,12 +51,12 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
 .dev-row .dot.down { background: var(--red); }
 .dev-row .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dev-row .meta { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    color: var(--text-dim); font-size: 11px; font-weight: normal; }
+    color: var(--text-dim); font-size: 10px; font-weight: normal; }
 .dev-row .dot.ghost { background: var(--bg-card); border: 1px dashed var(--text-dim); }
-.dev-sub { padding: 6px 10px 4px; font-size: 11px; font-weight: bold; color: var(--text-dim); border-bottom: 1px solid var(--border);
+.dev-sub { padding: 6px 8px 4px; font-size: 10px; font-weight: bold; color: var(--text-dim); border-bottom: 1px solid var(--border);
     border-top: 1px solid var(--border); margin-top: 6px; }
 @media (max-width: 900px) { .dev-list { display: none; } }
-.left-stack { position: absolute; top: 12px; left: 12px; right: 264px; z-index: 6; display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
+.left-stack { position: absolute; top: 12px; left: 12px; right: 224px; z-index: 6; display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px; pointer-events: none; }
 .left-stack > * { pointer-events: auto; }
 .node-panel { position: relative; flex: none; width: 300px; overflow-y: auto;
     display: none; font-size: 12px; color: var(--text); background: var(--bg-card); border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; }
@@ -122,13 +122,15 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     <label class="hist-label" title="Hierarchical: a tree from the best connected device, one row per hop (not saved); left to right turns it on its side. By site: each site in its own box; these places are saved and can be dragged. Free: the saved places. Only this browser remembers the choice">Layout
         <select id="layout-sel" onchange="setLayoutMode(this.value)"><option value="tree" selected>Hierarchical</option><option value="tree-lr">Left to right</option><option value="site">By site</option><option value="free">Free</option></select></label>
     <label class="hist-label" id="bundle-label" style="display:none" title="By site only: the links between two sites are drawn as one line with a count. Click that line, or select a device, to see its links. A session that is down is always drawn. Only this browser remembers it">
-        <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle sites</label>
-    <button class="active" id="icons-btn" aria-pressed="true" onclick="toggleIcons(this)" title="Draw devices as icons with a vendor mark. Off: plain boxes for every device">Device icons</button>
-    <button class="active" id="vendor-btn" aria-pressed="true" onclick="toggleVendor(this)" title="Show the vendor mark and name beside each device icon">Vendor icons</button>
+        <input type="checkbox" id="bundle-chk" checked onchange="setBundle(this.checked)"> Bundle</label>
+    <button class="active" id="icons-btn" aria-pressed="true" onclick="toggleIcons(this)" title="Draw devices as icons with a vendor mark. Off: plain boxes for every device">Icons</button>
+    <button class="active" id="vendor-btn" aria-pressed="true" onclick="toggleVendor(this)" title="Show the vendor mark and name beside each device icon">Vendors</button>
     <button class="active" id="as-btn" aria-pressed="true" onclick="toggleAsAreas(this)" title="Draw a box around the routers of each BGP AS (needs BGP shown)">AS areas</button>
     <button id="combine-btn" aria-pressed="false" onclick="toggleCombine(this)" title="One line for the healthy links between the same two nodes, tagged with each kind of link it holds. Click it for the links. A link that is down or flapping keeps its own line. Only this browser remembers it">Combine links</button>
     <button id="traffic-btn" aria-pressed="false" onclick="toggleTraffic(this)" title="Show the traffic on each link that has a port of its own (the larger of in and out, and its share of the port speed). Click a link for both directions and for shared ports">Traffic</button>
     <button id="changed-btn" aria-pressed="false" onclick="toggleChanged(this)" title="Glow around devices that had a change event in the last 24 hours">Changed 24h</button>
+    <label class="hist-label" title="Size of the device icons. Only this browser remembers it">Size
+        <select id="icon-size-sel" onchange="setIconSize(this.value)"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
     <label class="hist-label" title="How thick the connector lines are drawn. Only this browser remembers it">Lines
         <select id="width-sel" onchange="setLineWidth(this.value)"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
     <label class="hist-label" title="Link labels. Default: BGP and OSPF labels always show, LLDP, subnet and default-route labels on hover. Hover only: every label on hover or selection. Off: no labels. Only this browser remembers it">Labels
@@ -206,7 +208,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
     </div>
     <div class="dev-list" id="dev-list" aria-label="Devices">
         <h3 id="dev-list-title">Devices</h3>
-        <input id="dev-search" type="search" placeholder="Find name, IP or AS" aria-label="Find a device"
+        <input id="dev-search" type="search" placeholder="Find name, IP or AS" aria-label="Find a device" title="Ctrl+F. Enter picks the first match, Escape clears. Ctrl+F again: the browser's own find"
                oninput="renderDeviceList()" onkeydown="devSearchKey(event)">
         <div class="dev-rows" id="dev-rows"></div>
     </div>
@@ -355,7 +357,7 @@ function oneVisNode(n, GROUP_COLOR) {
                 label: n.label,
                 shape: 'image',
                 image: deviceIcon(n.device_type, line, themeColor('--bg-card'), vendorOn() && !zoomedOut ? n.vendor : '', themeColor('--text')),
-                size: n.ghost ? 14 : 24,   // vis fixes the image height at 2 x size, so a wider vendor image keeps the same icon size
+                size: (n.ghost ? 14 : 24) * iconScale(),   // vis fixes the image height at 2 x size, so a wider vendor image keeps the same icon size
                 // vis paints a pale blue square behind an image unless the background is set: make it clear.
                 color: { background: 'rgba(0,0,0,0)', border: 'rgba(0,0,0,0)',
                          highlight: { background: 'rgba(0,0,0,0)', border: themeColor('--text') },
@@ -473,6 +475,25 @@ function lineScale() {
     return LINE_SCALE[document.getElementById('width-sel').value] || 1;
 }
 
+// Device icons: Small / Medium / Large. The names, AS boxes and bent links make room for the size picked.
+var ICON_SIZE_KEY = 'confetti-topo-icon-size';
+var ICON_SCALE = { small: 0.75, medium: 1, large: 1.4 };
+function iconScale() {
+    return ICON_SCALE[document.getElementById('icon-size-sel').value] || 1;
+}
+function applyIconSize() {
+    // mapgeo.js: where a name lies under its node, for the links that bend round it.
+    NAME_TOP = 24 * iconScale() - 2;
+    NAME_BOTTOM = 24 * iconScale() + 26;
+    asRect.more = 24 * (iconScale() - 1);
+    treePositions.widen = Math.max(1, iconScale());
+}
+function setIconSize(value) {
+    try { localStorage.setItem(ICON_SIZE_KEY, value); } catch (e) { /* not remembered */ }
+    applyIconSize();
+    load();
+}
+
 function setLineWidth(value) {
     try { localStorage.setItem(LINE_KEY, value); } catch (e) { /* not remembered */ }
     load();
@@ -489,7 +510,7 @@ function layerColors() {
 }
 function toVisEdges(edges) {
     var LAYER_COLOR = layerColors();
-    // By site with "Bundle sites": the links between two sites become one line each (a session that is down, a link of
+    // By site with "Bundle": the links between two sites become one line each (a session that is down, a link of
     // the selected device and a bundle clicked open stay as they are). One link between two sites is not worth a bundle.
     var bundles = {};
     if (bundleOn()) {
@@ -612,10 +633,26 @@ function wrapText(ctx, text, max) {
 // The AS box titles, as boxes.
 function asTitleRects() {
     if (!asAreasOn()) { return []; }
-    return drawnAsAreas().map(function (part) {
-        var t = asTitle(part), left = part.box.left - AS_PAD + 6, top = part.box.top - AS_PAD - t.size / 2 - 3;
-        return { left: left, right: left + CHAR_W * t.size * t.text.length + 8, top: top, bottom: top + t.size + 6 };
-    });
+    var nodes = asNodeBoxes();
+    return drawnAsAreas().map(function (part) { return asTitleSpot(part, asTitle(part), nodes); });
+}
+function asNodeBoxes() {
+    var pos = network.getPositions();
+    return Object.keys(pos).map(function (id) { return asRect(pos[id]); });
+}
+// The title of an AS box sits on its top edge, at the left; where a node is in the way there (a map placed by hand or by
+// the physics), at the right, else on the bottom edge. Returns its rect.
+function asTitleSpot(part, title, nodes) {
+    var b = part.box, w = CHAR_W * title.size * title.text.length + 8, h = title.size + 6, first = null;
+    var left = b.left - AS_PAD + 6, right = Math.max(left, b.right + AS_PAD - 6 - w), lefts = [left, right, (left + right) / 2];
+    var mids = [b.top - AS_PAD, b.bottom + AS_PAD];
+    for (var i = 0; i < 6; i++) {
+        var x = lefts[i % 3], top = mids[i < 3 ? 0 : 1] - h / 2;
+        var r = { left: x, right: x + w, top: top, bottom: top + h };
+        if (!nodes.some(function (n) { return rectsMeet(r, n, 0); })) { return r; }
+        first = first || r;
+    }
+    return first;
 }
 // Where the title of the site box round the nodes in b goes: its text size, the extra height the box gets on top (head)
 // and the room the title takes (rect). Where an AS title would be in its way (an AS box's title sits on its top edge, and
@@ -671,7 +708,7 @@ function layoutLabels(ctx) {
         var big = !bundle && bigLabel(e.id, e.from, e.to);
         // Tags and traffic rates grow like names and bundle counts, so a fitted map still says them.
         var tagsShown = !!e.tags && e.mapLabel === e.tagText;
-        var size = bundle ? wantedSize(12) : (big || tagsShown || e.rated ? wantedSize(10) : 10);
+        var size = bundle ? wantedSize(12) : (big || tagsShown || e.rated || treeOn ? wantedSize(10) : 10);
         if (size * scale < LABEL_MIN_PX) { return; }   // too small to read: left out, as vis did
         var alpha = e.color && e.color.opacity !== undefined ? Math.min(1, e.color.opacity / (e.faint || 1)) : 1;
         items.push({ id: String(e.id), e: e, size: size, big: big, max: bundle || big ? 9 * size : 0,
@@ -700,7 +737,7 @@ function layoutLabels(ctx) {
         var a = pos[it.e.from], b = pos[it.e.to];
         it.spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78].map(function (t) { return curvePoint(a, b, it.e.smooth, t); });
         // Then just above or below the line, further each time.
-        [1, 2, 3, 4, 5, 6, 7, 8].forEach(function (step) {
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].forEach(function (step) {
             [0.5, 0.35, 0.65, 0.2, 0.8].forEach(function (t) {
                 var p = curvePoint(a, b, it.e.smooth, t);
                 [-1, 1].forEach(function (side) {
@@ -855,6 +892,7 @@ function bundleEdge(key, list) {
 // say they are up (a cable, subnet or default route reports no such state), only that no problem is reported. Its label,
 // the protocols, shows while it is pointed at or picked; a click lists the links (showCombinedPanel).
 var COMBINE_KEY = 'confetti-topo-combine-links';
+var CROWDED_LINKS = 3;   // more links than this per device: Combine links starts on
 var combinedMembers = {};   // combined line id -> the links in it
 function combinePicked() {
     try { return localStorage.getItem(COMBINE_KEY) !== null; } catch (e) { return false; }
@@ -1110,9 +1148,8 @@ function nodeBounds(ids) {
     return box;
 }
 
-function fitMap(ids) {
-    var part = !!(ids && ids.length);
-    var list = part ? ids : nodeSet.getIds();
+// The map's size on screen, less what lies over it: the legend or an open card on the left, the Devices list on the right.
+function mapRoom() {
     var legend = document.querySelector('.legend-box');
     var devList = document.getElementById('dev-list');
     var legendW = legend && legend.open && legend.offsetWidth ? legend.offsetWidth + 24 : 0;   // 12px edge gap on each side
@@ -1123,7 +1160,13 @@ function fitMap(ids) {
     var listW = devList && devList.offsetWidth ? devList.offsetWidth + 24 : 0;
     var net = document.getElementById('net');
     var wrapW = net.offsetWidth || 1, wrapH = net.offsetHeight || 1;
-    var freeW = Math.max(wrapW * 0.3, wrapW - legendW - listW);
+    return { left: legendW, right: listW, w: Math.max(wrapW * 0.3, wrapW - legendW - listW), h: wrapH };
+}
+
+function fitMap(ids) {
+    var part = !!(ids && ids.length);
+    var list = part ? ids : nodeSet.getIds();
+    var free = mapRoom(), legendW = free.left, listW = free.right, wrapH = free.h, freeW = free.w;
     // A few passes: the names grow when the zoom goes down (labelSize), and that can widen the boxes.
     for (var pass = 0; pass < 3; pass++) {
         network.redraw();   // vis measures the boxes while it draws: nodes just moved or renamed need a draw first
@@ -1175,8 +1218,8 @@ function roomySizes(nodes, want) {
 
 function nameFont(o) {
     var font = Object.assign({}, o.font, { size: nameSizes[o.id] || NAME_MIN });
-    // A halo keeps a name readable where a line crosses it. A box holds its name inside, so it needs none.
-    if (o.shape === 'image') { font.strokeWidth = 4; font.strokeColor = themeColor('--bg'); }
+    // A plate and a halo keep a name readable where links cross it: they pass under. A box holds its name inside.
+    if (o.shape === 'image') { font.strokeWidth = 4; font.strokeColor = themeColor('--bg'); font.background = themeColor('--bg'); }
     return font;
 }
 
@@ -1226,8 +1269,8 @@ function syncNameTags() {
     nodeSet.get().forEach(function (n) {
         var font = n.font || {}, hidden = font.color === HIDDEN_NAME;
         if (tag[n.id] && !hidden) {
-            nameBackup[n.id] = { color: font.color, strokeWidth: font.strokeWidth || 0 };
-            changed.push({ id: n.id, font: Object.assign({}, font, { color: HIDDEN_NAME, strokeWidth: 0 }) });
+            nameBackup[n.id] = { color: font.color, strokeWidth: font.strokeWidth || 0, background: font.background };
+            changed.push({ id: n.id, font: Object.assign({}, font, { color: HIDDEN_NAME, strokeWidth: 0, background: HIDDEN_NAME }) });
         } else if (!tag[n.id] && hidden && nameBackup[n.id]) {
             changed.push({ id: n.id, font: Object.assign({}, font, nameBackup[n.id]) });
         }
@@ -1406,7 +1449,7 @@ function treePositions(data, masterId, options) {
         });
     }
     // Rows are staggered on a big map only: on a small one it puts a node in the way of its neighbours' links.
-    var opt = Object.assign({ gapX: TREE_GAPX, gapY: TREE_GAPY, subGap: TREE_SUBGAP, maxCols: treeCols(data.nodes.length),
+    var opt = Object.assign({ gapX: TREE_GAPX * (treePositions.widen || 1), gapY: TREE_GAPY, subGap: TREE_SUBGAP, maxCols: treeCols(data.nodes.length),
                               stagger: data.nodes.length > BIG_MAP }, options || {});
     opt.near = adj;
     var pos = treeRows(order, depth, parent, name, opt);
@@ -1423,6 +1466,20 @@ function treePositions(data, masterId, options) {
         Object.keys(pos).forEach(function (id) { pos[id] = { x: pos[id].y, y: pos[id].x }; });
     }
     return pos;
+}
+
+// A tree is usually wider than it is high (left to right: the other way round), so the fitted zoom leaves room unused one
+// way. The rows are spread into it: links and their labels get room, and nothing gets smaller. Returns the factor for
+// the row direction, 1 to TREE_STRETCH_MAX; pos: {id: {x, y}}; freeW x freeH: the room the map has on screen.
+var TREE_STRETCH_MAX = 1.75, TREE_EDGE_W = 180, TREE_EDGE_H = 140;   // a node's icon, name and box round the places
+function treeStretch(pos, leftRight, freeW, freeH) {
+    var xs = [], ys = [];
+    Object.keys(pos).forEach(function (id) { xs.push(pos[id].x); ys.push(pos[id].y); });
+    if (!xs.length) { return 1; }
+    var w = Math.max.apply(null, xs) - Math.min.apply(null, xs), h = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+    var fit = Math.min(1, freeW / (w + TREE_EDGE_W), freeH / (h + TREE_EDGE_H));
+    var deep = leftRight ? w : h, room = leftRight ? freeW / fit - TREE_EDGE_W : freeH / fit - TREE_EDGE_H;
+    return deep > 0 ? Math.max(1, Math.min(TREE_STRETCH_MAX, room / deep)) : 1;
 }
 
 // Layout dropdown: "tree" lays the map out like the focus tree, from the best connected device when no master is
@@ -1456,7 +1513,7 @@ function restoreLayoutMode() {
     updateBundleBox();
 }
 
-// "Bundle sites" (By site only): the links between two sites are one line with a count between the sites' best connected
+// "Bundle" (By site only): the links between two sites are one line with a count between the sites' best connected
 // devices, unless the device is selected, the bundle was clicked open, or the session is down. A view setting of this browser.
 var BUNDLE_KEY = 'confetti-topo-bundle-links';
 var expandedBundles = {};   // bundle key -> true once clicked open
@@ -1814,11 +1871,10 @@ function loadCompare() {
 
 // One version cut down to the shown layers. An unknown node or subnet whose links are all on a layer that is off goes too.
 function shownPart(data) {
-    var want = shownLayers(), used = {};
-    var edges = data.edges.filter(function (e) { return want.indexOf(e.layer) >= 0; });
-    edges.forEach(function (e) { used[e.from] = true; used[e.to] = true; });
-    var nodes = data.nodes.filter(function (n) { return used[n.id] || !(n.ghost || n.device_type === 'subnet'); });
-    return { nodes: nodes, edges: edges, positions: data.positions || {}, taken_at: data.taken_at };
+    var cut = applyNodeLayers(data, shownLayers()), used = {};
+    cut.edges.forEach(function (e) { used[e.from] = true; used[e.to] = true; });
+    var nodes = cut.nodes.filter(function (n) { return used[n.id] || !(n.ghost || n.device_type === 'subnet'); });
+    return { nodes: nodes, edges: cut.edges, positions: data.positions || {}, taken_at: data.taken_at };
 }
 
 // Unchanged nodes and links are faded. Links also turn grey: the layer colours include green, red and orange, which mean
@@ -1973,7 +2029,7 @@ function loadHistory() {
 }
 
 function load() {
-    var url = viewSnap ? '/api/topology/snapshots/' + viewSnap : '/api/topology?layer=' + (shownLayers().join(',') || 'none');
+    var url = viewSnap ? '/api/topology/snapshots/' + viewSnap : '/api/topology?layer=' + (wantedLayers(shownLayers()).join(',') || 'none');
     var seq = ++loadSeq;
     var comparing = cmpOn();
     var source = comparing ? loadCompare() : fetch(url).then(function (r) { return r.json(); });
@@ -1982,20 +2038,25 @@ function load() {
         if (comparing && !data) { toast('That map version is no longer stored.'); stopCompare(); return; }
         if (comparing) { showCompareBar(data); }
         if (viewSnap && data.error) { viewSnap = ''; load(); return; }   // no such snapshot: show the live map
+        if (!comparing) { data = applyNodeLayers(data, shownLayers()); }   // compare cuts each version itself (shownPart)
         if (viewSnap) {
-            var want = shownLayers();
-            data.edges = data.edges.filter(function (e) { return want.indexOf(e.layer) >= 0; });
             document.getElementById('hist-when').textContent = new Date(data.taken_at).toLocaleString();
             document.getElementById('hist-bar').style.display = '';
             showHistoryDiff(data);
         }
         rawData = data;                    // the node card reads this, so a hidden node can still be shown and un-hidden
+        if (Object.keys(nodeLayers).length) { updateFilterMarker(); }
         asStatus = (!comparing && data.as_status) || {};
         renderDeviceList();
         data = groupUnknown(hideFiltered(data));
         var root = treeRoot(data);
         var tree = root ? treePositions(data, root, layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260, subGap: lrSubGap(data) } : null) : null;
         var treeChanged = false;
+        if (tree) {
+            var along = layoutMode === 'tree-lr' ? 'x' : 'y', room = mapRoom();
+            var stretch = treeStretch(tree, along === 'x', room.w, room.h);
+            Object.keys(tree).forEach(function (id) { tree[id][along] *= stretch; });
+        }
         if (tree && asAreasOn()) {
             // Constraint 63: a node with no AS is moved out of an AS box along its row (column), so it does not read as a member.
             var asOf = {};
@@ -2021,6 +2082,11 @@ function load() {
         cmpGrouped = cmpOption('cmp-group-btn');
         // A big map, first time in this browser: start with fewer layers, and By site when nothing is placed yet.
         var devCount = data.nodes.filter(function (n) { return n.id.indexOf('dev:') === 0; }).length;
+        // A crowded map (many links per device, as with every cable shown) draws the healthy links of a pair as one, unless
+        // this browser chose either way. Not saved, and off again when fewer links are shown.
+        if (!readOnlyView() && !combinePicked()) {
+            setLayerButton(document.getElementById('combine-btn'), devCount > BIG_MAP || data.edges.length > CROWDED_LINKS * devCount);
+        }
         if (!readOnlyView() && devCount > BIG_MAP) {
             // Combine links is on for a big map, unless this browser chose either way. Not saved: it is no choice.
             if (!combinePicked()) { setLayerButton(document.getElementById('combine-btn'), true); }
@@ -2183,7 +2249,9 @@ function load() {
             openContextMenu(id === undefined ? null : id, oe.clientX, oe.clientY, link ? String(link) : null);
         });
         network.on('beforeDrawing', drawMapAreas);
+        network.on('afterDrawing', drawAsTitles);
         network.on('afterDrawing', drawLinkLabels);
+        network.on('afterDrawing', drawNodeLayerMarks);
         network.on('hoverEdge', function (params) { hoveredEdge = params.edge; updateLldpLabels(); network.redraw(); });
         network.on('blurEdge', function () { hoveredEdge = null; updateLldpLabels(); network.redraw(); });
         network.on('dragStart', ctxMenu.close);
@@ -2246,6 +2314,7 @@ function setLayerButton(btn, on) {
 function saveLayers() {
     try {
         localStorage.setItem(LAYER_KEY, JSON.stringify(shownLayers()));
+        localStorage.setItem(PARTIAL_KEY, lldpPartial() ? '1' : '0');
         localStorage.setItem(LAYER_KNOWN_KEY, JSON.stringify(Array.prototype.map.call(
             document.querySelectorAll('.filters button[data-layer]'), function (b) { return b.getAttribute('data-layer'); })));
     } catch (e) { /* private window: not remembered */ }
@@ -2271,19 +2340,143 @@ function restoreLayers() {
         var name = b.getAttribute('data-layer');
         setLayerButton(b, saved.indexOf(name) !== -1 || known.indexOf(name) === -1);
     });
+    try { if (localStorage.getItem(PARTIAL_KEY) === '1') { setLldpPartial(); } } catch (e) { /* not shown */ }
+}
+
+// A device's own link types (right-click, "Link types..."), this browser only: {node id: {layer: true|false}}. A link is
+// hidden when either end says no, else shown when either end says yes, else the toolbar decides.
+var NODE_LAYERS_KEY = 'confetti-topo-node-layers';
+var nodeLayers = {};
+
+function restoreNodeLayers() {
+    try { nodeLayers = JSON.parse(localStorage.getItem(NODE_LAYERS_KEY)) || {}; } catch (e) { nodeLayers = {}; }
+}
+
+function ownLayer(id, layer) { return (nodeLayers[id] || {})[layer]; }
+
+// LLDP has a third toolbar state, Partial: cables only for a device that would otherwise have no link at all.
+var PARTIAL_KEY = 'confetti-topo-lldp-partial';
+function lldpButton() { return document.querySelector('.filters button[data-layer="lldp"]'); }
+function lldpPartial() { return lldpButton().className === 'partial'; }
+function setLldpPartial() {
+    var b = lldpButton();
+    b.className = 'partial';
+    b.setAttribute('aria-pressed', 'mixed');
+    b.textContent = 'LLDP (Partial)';
+}
+
+// The layers to ask the server for: the toolbar's, and any a device switched on for itself.
+function wantedLayers(shown) {
+    var all = shown.slice();
+    if (lldpPartial() && all.indexOf('lldp') === -1) { all.push('lldp'); }
+    Object.keys(nodeLayers).forEach(function (id) {
+        Object.keys(nodeLayers[id]).forEach(function (l) { if (nodeLayers[id][l] && all.indexOf(l) === -1) { all.push(l); } });
+    });
+    return all;
+}
+
+// Cut the data to what the toolbar and the devices' own choices show. An unknown node or subnet that lost every link goes.
+function applyNodeLayers(data, shown) {
+    var subnets = {};   // a subnet one member switched on shows its other members too: a stub to a dot says nothing
+    data.edges.forEach(function (e) {
+        [[e.from, e.to], [e.to, e.from]].forEach(function (p) {
+            if (p[1].indexOf('subnet:') === 0 && ownLayer(p[0], e.layer) === true) { subnets[p[1]] = true; }
+        });
+    });
+    function visible(e) {
+        var a = ownLayer(e.from, e.layer), b = ownLayer(e.to, e.layer);
+        return a !== false && b !== false && (a || b || subnets[e.from] || subnets[e.to] || shown.indexOf(e.layer) >= 0);
+    }
+    var had = {}, has = {};
+    var linked = {};   // Partial: the ends of the links shown anyway, cables aside
+    data.edges.forEach(function (e) { if (e.layer !== 'lldp' && visible(e)) { linked[e.from] = linked[e.to] = true; } });
+    var partial = lldpPartial();
+    function alone(id) { return id.indexOf('dev:') === 0 && !linked[id]; }
+    var edges = data.edges.filter(function (e) {
+        had[e.from] = had[e.to] = true;
+        var on = visible(e) || (partial && e.layer === 'lldp' && ownLayer(e.from, 'lldp') !== false && ownLayer(e.to, 'lldp') !== false
+                                && (alone(e.from) || alone(e.to)));
+        if (on) { has[e.from] = has[e.to] = true; }
+        return on;
+    });
+    var nodes = data.nodes.filter(function (n) { return has[n.id] || !had[n.id] || !(n.ghost || n.device_type === 'subnet'); });
+    return Object.assign({}, data, { nodes: nodes, edges: edges });
+}
+
+// Switch one link type for one device. A choice equal to the toolbar's is no choice: the device follows it again.
+function setNodeLayer(id, layer, on) {
+    var own = nodeLayers[id] || {};
+    var follows = !(layer === 'lldp' && lldpPartial()) && on === (shownLayers().indexOf(layer) >= 0);
+    if (follows) { delete own[layer]; } else { own[layer] = on; }
+    if (Object.keys(own).length) { nodeLayers[id] = own; } else { delete nodeLayers[id]; }
+    saveNodeLayers();
+}
+
+function saveNodeLayers() {
+    try { localStorage.setItem(NODE_LAYERS_KEY, JSON.stringify(nodeLayers)); } catch (e) { /* not remembered */ }
+    updateFilterMarker();
+    load();
+}
+
+function linkTypesMenu(id, x, y, title) {
+    var shown = shownLayers();
+    var items = Array.prototype.map.call(document.querySelectorAll('.filters button[data-layer]'), function (b) {
+        var layer = b.getAttribute('data-layer'), own = ownLayer(id, layer);
+        var on = own !== undefined ? own : (layer === 'lldp' && lldpPartial()
+            ? rawData.edges.some(function (e) { return e.layer === 'lldp' && (e.from === id || e.to === id); }) : shown.indexOf(layer) >= 0);
+        return { label: (on ? '\u2713 ' : '\u2003 ') + b.getAttribute('data-name') + (own === undefined ? '' : ' (this device)'),
+                 action: function () { setNodeLayer(id, layer, !on); } };
+    });
+    items.push({ label: 'Follow the toolbar', disabled: !nodeLayers[id], action: function () { delete nodeLayers[id]; saveNodeLayers(); } });
+    ctxMenu.open(x, y, { title: title + ': link types', items: items });
+}
+
+// The mark on a device with its own link types: "+LLDP" switched on for it, "-BGP" switched off.
+function nodeLayerText(id) {
+    var own = nodeLayers[id] || {};
+    return Array.prototype.map.call(document.querySelectorAll('.filters button[data-layer]'), function (b) {
+        var on = own[b.getAttribute('data-layer')];
+        return on === undefined ? '' : (on ? '+' : '\u2212') + b.getAttribute('data-name');
+    }).filter(Boolean).join(' ');
+}
+
+function drawNodeLayerMarks(ctx) {
+    if (!network || !nodeSet) { return; }
+    var px = Math.min(11 / network.getScale(), 34);   // 11 px on screen, however far out
+    ctx.save();
+    ctx.font = 'bold ' + px + 'px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    Object.keys(nodeLayers).forEach(function (id) {
+        if (!nodeSet.get(id)) { return; }
+        var box = network.getBoundingBox(id), x = (box.left + box.right) / 2, y = box.top - px * 0.8;
+        var text = nodeLayerText(id), w = ctx.measureText(text).width + px * 0.8;
+        ctx.fillStyle = themeColor('--bg-card');
+        ctx.strokeStyle = themeColor('--yellow');
+        ctx.lineWidth = px / 6;
+        ctx.fillRect(x - w / 2, y - px * 0.7, w, px * 1.4);
+        ctx.strokeRect(x - w / 2, y - px * 0.7, w, px * 1.4);
+        ctx.fillStyle = themeColor('--text');
+        ctx.fillText(text, x, y);
+    });
+    ctx.restore();
 }
 
 // The warning over the map: what is hidden right now.
 function updateFilterMarker() {
     var hidden = layersBig ? [] : Array.prototype.map.call(document.querySelectorAll('.filters button[data-layer]:not(.active)'),
-        function (b) { return b.getAttribute('data-name'); });
+        function (b) { return b.getAttribute('data-name') + (b.className === 'partial' ? ' partly' : ''); });
     var nodes = Object.keys(hiddenNodes).length;
-    var text = hidden.length === layerCount() ? 'all connections hidden, devices only' : '';
+    var text = hidden.length === layerCount() && !lldpPartial() ? 'all connections hidden, devices only' : '';
     if (!text) {
         if (unknownHidden()) { hidden.push('unknown nodes'); }
         if (nodes) { hidden.push(nodes + (nodes === 1 ? ' node' : ' nodes')); }
         text = hidden.length ? hidden.join(', ') + ' hidden' : '';
     }
+    var own = Object.keys(nodeLayers).filter(function (id) {
+        return !rawData || rawData.nodes.some(function (n) { return n.id === id; });
+    }).length;
+    if (own) { text = (text ? text + '; ' : '') + 'own link types on ' + own + (own === 1 ? ' device' : ' devices'); }
     if (focusNode) {
         var f = rawData && rawData.nodes.filter(function (n) { return n.id === focusNode; })[0];
         text = (text ? text + '; ' : '') + 'only ' + (f ? f.label : 'one node') + "'s links" + (focusHops === 2 ? ' +1' : '');
@@ -2295,7 +2488,9 @@ function updateFilterMarker() {
 
 function toggleLayer(btn) {
     layersBig = false;   // from now on the layers are the viewer's own choice
-    setLayerButton(btn, btn.className !== 'active');
+    // LLDP goes round: shown, Partial, not shown. The others are on or off.
+    if (btn.getAttribute('data-layer') === 'lldp' && btn.className === 'active') { setLldpPartial(); }
+    else { setLayerButton(btn, btn.className !== 'active' && btn.className !== 'partial'); }
     saveLayers();
     updateFilterMarker();
     load();
@@ -2560,7 +2755,10 @@ function tidyAsAreas() {
 // id to leave out. From a node's place and a fixed size, not getBoundingBox: that one grows with the selection outline and the
 // box would jump when a node is clicked. Room for the icon, the name under it and the vendor mark beside it.
 var AS_PAD = 10;   // the drawn box is this much bigger than the nodes in it
-function asRect(p) { return { left: p.x - 80, right: p.x + 80, top: p.y - 32, bottom: p.y + 50 }; }
+function asRect(p) {
+    var more = asRect.more || 0;   // a larger or smaller icon: its name moves with it (applyIconSize)
+    return { left: p.x - 80, right: p.x + 80, top: p.y - 32 - more, bottom: p.y + 50 + more };
+}
 function asBoxes(pos, skip) {
     var boxes = {};
     Object.keys(nodeAs).forEach(function (id) {
@@ -2700,8 +2898,8 @@ function asPartAt(p) {
         if (!t.bad) { return; }
         var left = b.left - AS_PAD, top = b.top - AS_PAD, right = b.right + AS_PAD;
         var inBody = p.x >= left && p.x <= right && p.y >= top && p.y <= b.bottom + AS_PAD;
-        var inTitle = p.x >= left && p.x <= Math.max(right, left + 10 + CHAR_W * t.size * t.text.length) &&
-            p.y >= top - t.size / 2 - 3 && p.y <= top + t.size / 2 + 3;
+        var spot = asTitleSpot(part, t, asNodeBoxes());
+        var inTitle = p.x >= spot.left && p.x <= spot.right && p.y >= spot.top && p.y <= spot.bottom;
         var area = (b.right - b.left) * (b.bottom - b.top);
         if ((inBody || inTitle) && area < least) { found = part; least = area; }
     });
@@ -2742,14 +2940,25 @@ function drawAsAreas(ctx) {
         ctx.strokeStyle = themeColor(bad ? asColour(bad) : '--text-dim');
         ctx.stroke();
         ctx.setLineDash([]);
+    });
+    ctx.restore();
+}
+
+// The AS titles, after the links: a link that crosses a title passes under it. Same order as the boxes.
+function drawAsTitles(ctx) {
+    if (!asAreasOn() || !nodeSet || cmpGrouped) { return; }
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    var nodes = asNodeBoxes();
+    drawnAsAreas().slice().sort(function (x, y) { return x === asHover ? 1 : (y === asHover ? -1 : 0); }).forEach(function (part) {
+        var title = asTitle(part), bad = title.bad, spot = asTitleSpot(part, title, nodes);
         var text = title.text + (bad && part === asHover ? ' ' + asHealthWhy(bad) : ''), size = title.size;
         ctx.font = 'bold ' + size + 'px monospace';
-        ctx.textBaseline = 'middle';
-        // The title sits on the top edge, outside the box, so it never lies over a node or an edge label inside.
         ctx.fillStyle = themeColor('--bg');
-        ctx.fillRect(x + 6, y - size / 2 - 3, ctx.measureText(text).width + 8, size + 6);
+        ctx.fillRect(spot.left, spot.top, ctx.measureText(text).width + 8, size + 6);
         ctx.fillStyle = themeColor(bad ? asColour(bad) : '--text-dim');
-        ctx.fillText(text, x + 10, y + 1);
+        ctx.fillText(text, spot.left + 4, spot.top + size / 2 + 4);
     });
     ctx.restore();
 }
@@ -2779,6 +2988,8 @@ function showAllLayers() {
     setLayerButton(document.getElementById('unknown-btn'), true);
     try { localStorage.setItem(UNKNOWN_KEY, '0'); } catch (e) { /* not remembered */ }
     hiddenNodes = {};
+    nodeLayers = {};
+    try { localStorage.removeItem(NODE_LAYERS_KEY); } catch (e) { /* not remembered */ }
     focusNode = null;
     focusHops = 1;
     saveHiddenNodes();
@@ -2838,6 +3049,7 @@ function ago(iso) {
 
 function fillDeviceInfo(info, d, type) {
     var g = d.web_guess;
+    addRow(info, 'device ID', String(d.id));
     addRow(info, 'role', d.role + (g && g.filled.indexOf('role') >= 0 ? ' (guess)' : ''));
     if (g && g.product) { addRow(info, 'web page', g.product + ' - Guesstimate based on displayed web page'); }
     else if (g) { addRow(info, 'web page', g.url ? 'Unknown - the web page does not identify it' : 'no web page answered'); }
@@ -2979,6 +3191,17 @@ function devMatches(n, q) {
            (n.mgmt_ip || '').indexOf(q) >= 0 ||
            (n.asn ? ('as ' + n.asn).indexOf(q) >= 0 : false);
 }
+// Ctrl+F (Cmd+F) finds a device: the Devices list's search box, as the map's text is drawn and the browser cannot search
+// it. Pressed again while in the box, or with the list not shown, the browser's own find opens.
+document.addEventListener('keydown', function (ev) {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || String(ev.key).toLowerCase() !== 'f') { return; }
+    var box = document.getElementById('dev-search');
+    if (!box.offsetParent || ev.target === box) { return; }
+    ev.preventDefault();
+    box.focus();
+    box.select();
+});
+
 function devSearchKey(ev) {
     if (ev.key === 'Escape') { ev.target.value = ''; renderDeviceList(); return; }
     if (ev.key !== 'Enter') { return; }
@@ -3824,6 +4047,8 @@ function openContextMenu(id, x, y, linkId) {
             masterNode === id ? { label: 'Stop focus', action: clearMaster }
                               : { label: 'Focus on device', action: function () { setMaster(id); }, disabled: !isDevice },
             { label: 'Open device page', action: function () { window.location.href = '/devices/' + node.device_id; }, disabled: !isDevice },
+            // Opened after this click is over, or the click would close it again.
+            { label: 'Link types\u2026', action: function () { setTimeout(function () { linkTypesMenu(id, x, y, node.label); }, 0); }, disabled: !isDevice },
             { label: 'Rename on map\u2026', action: function () { renameOnMap(id); }, disabled: !canRename(node) },
             { label: 'Add as managed device\u2026', action: function () { addOnMap(id); }, disabled: !canAdd(node) },
             { label: 'Link to managed device\u2026', action: function () { linkOnMap(id); }, disabled: !canLink(node) },
@@ -3878,12 +4103,14 @@ document.getElementById('net').addEventListener('mouseleave', function () { poin
 
 restoreHiddenNodes();
 restoreHiddenIcons();
+restoreNodeLayers();
 restoreMaster();
 restoreLayoutMode();
 restoreLabelMode();
 fillLegendIcons();
 restoreLayers();
 restoreCompareOptions();
+try { var savedIcons = localStorage.getItem(ICON_SIZE_KEY); if (ICON_SCALE[savedIcons]) { document.getElementById('icon-size-sel').value = savedIcons; applyIconSize(); } } catch (e) { /* medium */ }
 try { var savedWidth = localStorage.getItem(LINE_KEY); if (LINE_SCALE[savedWidth]) { document.getElementById('width-sel').value = savedWidth; } } catch (e) { /* medium */ }
 try { setLayerButton(document.getElementById('vendor-btn'), localStorage.getItem(VENDOR_ON_KEY) !== '0'); } catch (e) { /* shown */ }
 // No saved choice: AS areas are shown, except in By site (the boxes would sit over the site boxes).
