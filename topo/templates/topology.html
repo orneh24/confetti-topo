@@ -3175,6 +3175,8 @@ function fitNodePanel() {
     var marker = document.getElementById('filter-marker');
     var cardOpen = ['node-panel', 'link-panel'].some(function (name) { return document.getElementById(name).style.display === 'block'; });
     legend.style.display = cardOpen ? 'none' : '';
+    // An open legend stops below the FILTERED box, which sits in the same corner.
+    legend.style.maxHeight = marker.style.display !== 'none' && !cardOpen ? (legend.parentNode.clientHeight - marker.offsetHeight - 32) + 'px' : '';
     ['node-panel', 'link-panel'].forEach(function (name) {
         var panel = document.getElementById(name);
         var room = panel.parentNode.parentNode.clientHeight - 24 - (cardOpen ? 0 : legend.offsetHeight + 12);

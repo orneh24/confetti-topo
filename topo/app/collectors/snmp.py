@@ -12,6 +12,7 @@ app does not store, so it fails with a clear message.
 
 The community string goes on the command line, so it is visible to other
 users of the server VM (a single-purpose appliance) in the process list.
+A community field may hold a comma separated list; the first that answers is used.
 """
 
 import ipaddress
@@ -157,11 +158,19 @@ def run_tasks(device, creds):
             yield task, False, None, "SNMP v{} is not supported (v1 and v2c only)".format(version), None
         return
 
-    try:
-        text = _run("snmpget", community, version, host, SYS_DESCR, SYS_NAME)
-        yield "version", True, text, None, parse_version(parse_pairs(text))
-    except SnmpError as exc:
-        yield "version", False, None, pollerr.explain(exc, "snmp"), None
+    # "a,b" is a list of communities: the first that answers is used.
+    failed = None
+    for community in [c.strip() for c in community.split(",") if c.strip()] or [community]:
+        try:
+            text = _run("snmpget", community, version, host, SYS_DESCR, SYS_NAME)
+            break
+        except SnmpError as exc:
+            failed = exc
+    else:
+        for task in TASKS:
+            yield task, False, None, pollerr.explain(failed, "snmp"), None
+        return
+    yield "version", True, text, None, parse_version(parse_pairs(text))
 
     try:
         raw = []

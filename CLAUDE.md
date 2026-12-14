@@ -104,7 +104,7 @@ real IOS-XE 17.3 CSR1000v and a 15.4 router; see constraint 3 for command-name g
 
 `app/platforms.py` maps a device's `platform` to its transport, commands and parsers: `cisco_ios` / `cisco_xe`
 (SSH), `paloalto_panos` (XML API) and `snmp` (net-snmp `snmpget` / `snmpwalk`, v1 and v2c, `version` and `interfaces`
-only, no CLI; `collectors/snmp.py`). An unknown platform falls back to the IOS entry. Junos is planned, not
+only, no CLI; `collectors/snmp.py`; a community field may be a comma separated list, the first that answers is used). An unknown platform falls back to the IOS entry. Junos is planned, not
 started.
 
 **PAN-OS** (`collectors/panos.py`, `parsers/panos.py`, skill `panos-xml-api`): the poller picks the collector from the
@@ -535,7 +535,7 @@ There is no Packer template: topo is installed once per environment, so the buil
 
 | Path | Route | Notes |
 |---|---|---|
-| Manual | `POST /api/devices` | Operator-entered, from the Devices page |
+| Manual | `POST /api/devices` | Operator-entered, from the Devices page; `poll_ssh` / `poll_snmp` pick the platform (constraint 68) |
 | Subnet sweep | `POST /api/discover/sweep` | IPv4, at most /20. A swept device is only pinged until its platform is set (constraint 64). TCP connect to port 22, 80 or 443; a new host is added only when its web page identifies it (constraint 65), unless "Add unknown device types" (`add_unknown`, off by default; the timer sweep never adds unknown hosts) |
 | YAML seed file | `POST /api/discover/seedfile` | `seed/devices.yaml.sample` shows the shape |
 | confetti-traffic import | `POST /api/discover/confetti` (typed URL) or `POST /api/discover/traffic` (the URL saved in Settings; Settings can also re-import on a timer, `GET\|PUT /api/settings/traffic-import`) | `GET <hub_url>/endpoints`, imported as `role='node'`, `vendor='alpine'`, `platform='confetti_node'` — managed through the hub, never SSH-polled. `site` is the endpoint's `group_name`, which is confetti-traffic's *effective* group: a group set on its dashboard overrides what the node registers, so an override changes `site` on the next import |
@@ -968,6 +968,15 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     platform is instead merged into the chosen one (`identity.merge`, asked first, not undoable), and its address is linked too. The
     sweep does not add an address that is configured on exactly one device's interface, or is linked. Checked by R84.
 
+67. **A typed hostname wins over the polled one.** `devices.hostname_auto` (1 by default) is set to 0 by a manual add that names a
+    hostname or unticks "Set hostname from poll"; `identity.observe` then keeps the stored name. Checked by R85.
+
+68. **With SSH and SNMP on one device, the platform's own collector wins per task.** `devices.also_snmp` (off by default) makes
+    `poller._poll_device` ask SNMP too (`version`, `interfaces`); its answer is applied only for a task the platform did not answer, and
+    an SNMP failure changes nothing (constraint 14; its reason shows in the task's Why column). SNMP's
+    sysName is cut at the first dot so the hostname matches the CLI's, and a poll that reports no interface MAC keeps the stored one. The Add form's Poll SSH / Poll SNMP set `cisco_ios` / `snmp`, both = `cisco_ios`
+    plus `also_snmp`. Checked by R86.
+
 ## Regression gate
 
 `python dev/regress.py` (stdlib only, except that `R39` runs ruff: `pip install -r dev/requirements-dev.txt`, else R39 is `NOT RUN`; `--static` skips the live tier, `-v` shows detail for passes) is the
@@ -995,7 +1004,7 @@ open cards and quiet labels (R73, constraint 55);
 a big map's first view and site bundles (R74, constraint 56);
 site and AS titles and the MS-DOS (blue) link colours (R75, constraint 57);
 the estimated occurrence time (R76, constraint 58; `R76-limit`: the Recent changes load limit) and the polling modes (R77, constraint 59);
-R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); the next constraint (67) takes `R85`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
+R78 is constraint 60 (another site's writes); R79 is constraint 61 (the Overview pages); R80 is constraint 62 (the base layout); R81 is constraint 63 (nodes with no AS kept out of an AS box, and neighbouring AS boxes kept apart, in a tree layout); R82 is constraint 64 (a device of unknown platform is only pinged); R83 is constraint 65 (web page identification); R84 is constraint 66 (same device: links and merge); R85 is constraint 67 (a typed hostname wins over the polled one); R86 is constraint 68 (SSH and SNMP on one device); the next constraint (69) takes `R87`. `R13-labels` and `R13-positions` (more of constraint 13) and `R37-display` (the flapping-mark setting) sit beside
 their numbers. The script drops `TOPO_*` variables, restores any setting a check changes, and reads files with LF line ends. Output is one line per check
 and a verdict: `CLEAR`, `CLEAR WITH GAPS` (something not run) or `BLOCKED`. The unit tier imports the app, so
 it needs the app's own Python packages (else those checks are `NOT RUN`). Each check must be proven red by

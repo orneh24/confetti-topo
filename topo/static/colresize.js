@@ -72,6 +72,19 @@
             store();
         }
         table._colCompact = makeCompact;
+        // The Columns chooser showed or hid a column: give a new one its natural width, then fit the table again.
+        table._colRefit = function () {
+            if (!table.classList.contains('resized')) { return; }
+            table.classList.add('col-measure');
+            var widths = ths.map(function (th) { return th.getBoundingClientRect().width; });
+            table.classList.remove('col-measure');
+            ths.forEach(function (th, i) {
+                if (widths[i] > 0 && !th.style.width && (i < last || compact())) {
+                    th.style.width = Math.min(COMPACT_MAX, Math.ceil(widths[i]) + 1) + 'px';
+                }
+            });
+            fitTable();
+        };
 
         var saved = null;
         try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) { saved = null; }
@@ -83,6 +96,7 @@
                 table.classList.add('resized');
                 if (saved.compact) { table.classList.add('cols-compact'); }
                 fitTable();
+                table._colRefit();
             }
         }
 
@@ -137,10 +151,15 @@
 
     // Right-click anywhere in a table: "Resize (compact)", after the row's own items.
     if (window.ctxMenu && ctxMenu.extend) {
-        ctxMenu.extend(function (target) {
+        ctxMenu.extend(function (target, ev) {
             var table = target.closest && target.closest('table.col-sizable');
             if (!table || !table._colCompact) { return null; }
-            return [{ label: 'Resize (compact)', action: table._colCompact }];
+            var items = [{ label: 'Resize (compact)', action: table._colCompact }];
+            if (table._colPick) {
+                var x = ev.clientX, y = ev.clientY;
+                items.push({ label: 'Columns...', action: function () { table._colPick(x, y); } });
+            }
+            return items;
         });
     }
 })();

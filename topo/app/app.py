@@ -449,6 +449,13 @@ def api_add_device():
         return jsonify({"error": INTERVAL_ERROR}), 400
 
     fields = {k: data.get(k) for k in identity.DEVICE_FIELDS}
+    poll_ssh, poll_snmp = data.get("poll_ssh", False), data.get("poll_snmp", False)
+    if type(poll_ssh) is not bool or type(poll_snmp) is not bool:
+        return jsonify({"error": "poll_ssh and poll_snmp must be true or false"}), 400
+    also_snmp = False
+    if not data.get("platform") and (poll_ssh or poll_snmp):
+        fields["platform"] = "cisco_ios" if poll_ssh else "snmp"
+        also_snmp = poll_ssh and poll_snmp
     conn = db.get_db()
     try:
         device_id = identity.ingest(conn, candidates, fields, "manual")
@@ -462,6 +469,11 @@ def api_add_device():
 
     if interval is not None:
         conn.execute("UPDATE devices SET poll_interval_s = ? WHERE id = ?", (interval, device_id))
+    # A typed hostname wins over the polled one; an empty one is filled by the poll unless hostname_auto is false.
+    if data.get("hostname") or data.get("hostname_auto") is False:
+        conn.execute("UPDATE devices SET hostname_auto = 0 WHERE id = ?", (device_id,))
+    if also_snmp:
+        conn.execute("UPDATE devices SET also_snmp = 1 WHERE id = ?", (device_id,))
     conn.commit()
 
     row = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
@@ -1269,7 +1281,7 @@ def api_poll_device_now(device_id):
     return jsonify({"status": "ok", "results": results})
 
 
-DEVICE_EDITABLE = identity.DEVICE_FIELDS + ("enabled", "poll_interval_s", "template_name")
+DEVICE_EDITABLE = identity.DEVICE_FIELDS + ("enabled", "poll_interval_s", "template_name", "also_snmp")
 INTERVAL_ERROR = "poll_interval_s must be a whole number of seconds, 30 or more"
 
 
@@ -1295,6 +1307,8 @@ def api_update_device(device_id):
         return jsonify({"error": "no editable fields in body", "editable": list(DEVICE_EDITABLE)}), 400
     if "poll_interval_s" in updates and not _valid_interval(updates["poll_interval_s"]):
         return jsonify({"error": INTERVAL_ERROR}), 400
+    if "also_snmp" in updates and updates["also_snmp"] not in (0, 1):
+        return jsonify({"error": "also_snmp must be 0 or 1"}), 400
 
     conn = db.get_db()
     if not conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone():

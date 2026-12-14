@@ -270,7 +270,7 @@
                     <label for="c-username">ssh username</label><input id="c-username" name="username" autocomplete="off">
                     <label for="c-password">ssh password</label><input id="c-password" name="password" type="password" autocomplete="new-password">
                     <label for="c-enable_secret">enable secret</label><input id="c-enable_secret" name="enable_secret" type="password" autocomplete="new-password">
-                    <label for="c-snmp_community">snmp community</label><input id="c-snmp_community" name="snmp_community" type="password" autocomplete="new-password">
+                    <label for="c-snmp_community">snmp community</label><input id="c-snmp_community" name="snmp_community" title="One community, or several separated by commas: the first that answers is used" type="password" autocomplete="new-password">
                     <label for="c-snmp_version">snmp version</label>
                     <select id="c-snmp_version" name="snmp_version"><option value="2c">2c</option><option value="1">1</option><option value="3">3</option></select>
                 </div>
@@ -302,6 +302,7 @@
                     <label for="f-poll_interval_s">poll interval (s)</label><input id="f-poll_interval_s" name="poll_interval_s" type="number" min="30" step="1">
                     <label for="f-template_name">template</label><select id="f-template_name" name="template_name"></select>
                     <label for="f-enabled">polling enabled</label><input id="f-enabled" name="enabled" type="checkbox">
+                    <label for="f-also_snmp" title="SNMP fills only what the platform's own polling did not answer">also poll SNMP</label><input id="f-also_snmp" name="also_snmp" type="checkbox">
                 </div>
                 <datalist id="role-list"><option value="router"><option value="switch"><option value="firewall"><option value="node"><option value="unknown"></datalist>
                 <datalist id="platform-list"><option value="cisco_ios"><option value="cisco_xe"><option value="paloalto_panos"><option value="snmp"><option value="confetti_node"><option value="linux"><option value="unknown"></datalist>
@@ -395,14 +396,14 @@ function loadDevice() {
 }
 
 var EDIT_FIELDS = ['hostname', 'mgmt_ip', 'role', 'site', 'vendor', 'platform', 'model',
-                   'serial', 'os_version', 'poll_interval_s', 'template_name', 'enabled'];
+                   'serial', 'os_version', 'poll_interval_s', 'template_name', 'enabled', 'also_snmp'];
 var current = null;   // last loaded device, so Save sends only the fields that changed
 
 function fillEditForm(d) {
     current = d;
     var f = document.getElementById('edit-form');
     EDIT_FIELDS.forEach(function (k) {
-        if (k === 'enabled') { f.enabled.checked = !!d.enabled; }
+        if (k === 'enabled' || k === 'also_snmp') { f[k].checked = !!d[k]; }
         else if (k !== 'template_name') { f[k].value = d[k] === null || d[k] === undefined ? '' : d[k]; }
     });
     fetch('/api/templates').then(function (r) { return r.json(); }).then(function (list) {
@@ -416,7 +417,7 @@ function fillEditForm(d) {
 }
 
 function formValue(f, k) {
-    if (k === 'enabled') { return f.enabled.checked ? 1 : 0; }
+    if (k === 'enabled' || k === 'also_snmp') { return f[k].checked ? 1 : 0; }
     if (k === 'poll_interval_s') { return parseInt(f[k].value, 10); }
     if (k === 'template_name') { return f[k].value || null; }
     return f[k].value.trim();
@@ -429,7 +430,7 @@ function saveDevice() {
     EDIT_FIELDS.forEach(function (k) {
         var v = formValue(f, k);
         var was = current[k] === undefined ? null : current[k];
-        if (k === 'template_name' || k === 'enabled' || k === 'poll_interval_s') {
+        if (k === 'template_name' || k === 'enabled' || k === 'also_snmp' || k === 'poll_interval_s') {
             if (v !== was) { body[k] = v; }
         } else if (v !== (was === null ? '' : String(was))) {
             body[k] = v;

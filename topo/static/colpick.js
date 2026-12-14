@@ -19,6 +19,7 @@ var colPick = (function () {
             style.textContent = off.map(function (i) {
                 return '#' + table.id + ' tr > :nth-child(' + (i + 1) + ') { display: none; }';
             }).join('\n');
+            if (table._colRefit) { table._colRefit(); }   // colresize.js: a column just shown has no width yet
         }
         var menu = document.createElement('div');
         menu.className = 'col-menu';
@@ -38,15 +39,19 @@ var colPick = (function () {
         function close() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
         btn.setAttribute('aria-haspopup', 'true');
         btn.setAttribute('aria-expanded', 'false');
+        function open(left, top) {
+            fill();
+            menu.hidden = false;
+            menu.style.left = Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+            menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+            btn.setAttribute('aria-expanded', 'true');
+        }
+        table._colPick = open;   // colresize.js offers it in the table's right-click menu
         btn.addEventListener('click', function (ev) {
             ev.stopPropagation();
             if (!menu.hidden) { close(); return; }
-            fill();
-            menu.hidden = false;
             var r = btn.getBoundingClientRect();
-            menu.style.top = (r.bottom + 4) + 'px';
-            menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
-            btn.setAttribute('aria-expanded', 'true');
+            open(r.right - 170, r.bottom + 4);
         });
         menu.addEventListener('change', function (ev) {
             var i = parseInt(ev.target.getAttribute('data-i'), 10);

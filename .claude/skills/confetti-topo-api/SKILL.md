@@ -48,7 +48,8 @@ those two columns to NULL, so its neighbors become ghosts again.
 - `POST /api/discover/vcenter`; `GET|PUT /api/settings/flap-display` (`{count, window_min}`, the Recent changes flapping mark)
 
 **Devices:**
-- `GET|POST /api/devices` — POST goes through `identity.ingest`
+- `GET|POST /api/devices` — POST goes through `identity.ingest`; `poll_ssh` / `poll_snmp` pick the platform (both =
+  `cisco_ios` + `also_snmp`, constraint 68), `hostname_auto: false` or a typed `hostname` stops polls renaming (constraint 67)
 - `GET|PUT|DELETE /api/devices/<id>` — PUT is an authoritative operator edit (bypasses the ladder, records new
   `serial`/`mgmt_ip`/`hostname` as aliases; a value another device owns comes back in `alias_warnings`)
 - `POST /api/devices/<id>/poll` — synchronous, inline on the request thread; asks every task, also one marked not supported. 409 while a poll of that device is already running.

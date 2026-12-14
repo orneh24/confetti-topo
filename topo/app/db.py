@@ -504,6 +504,12 @@ def init_db():
         db.execute("ALTER TABLE events ADD COLUMN est_at TEXT")
     if "est_source" not in have:
         db.execute("ALTER TABLE events ADD COLUMN est_source TEXT NOT NULL DEFAULT ''")
+    # 0 = the operator's hostname (or none wanted): a poll never changes it.
+    if "hostname_auto" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
+        db.execute("ALTER TABLE devices ADD COLUMN hostname_auto INTEGER NOT NULL DEFAULT 1")
+    # 1 = ask over SNMP too; SNMP fills only what the platform's own collector did not answer.
+    if "also_snmp" not in [r[1] for r in db.execute("PRAGMA table_info(devices)")]:
+        db.execute("ALTER TABLE devices ADD COLUMN also_snmp INTEGER NOT NULL DEFAULT 0")
     db.execute("CREATE INDEX IF NOT EXISTS idx_if_network ON interfaces(network)")
     db.commit()
     db.close()

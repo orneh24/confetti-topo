@@ -281,7 +281,8 @@ def _apply_interfaces(conn, device_id, parsed, now):
                    network=excluded.network, admin_status=excluded.admin_status,
                    oper_status=excluded.oper_status, speed=excluded.speed, duplex=excluded.duplex,
                    input_errors=excluded.input_errors, crc_errors=excluded.crc_errors,
-                   mtu=excluded.mtu, mac=excluded.mac, in_bps=excluded.in_bps, out_bps=excluded.out_bps,
+                   mtu=excluded.mtu, mac=COALESCE(excluded.mac, interfaces.mac),   -- SNMP reports none
+                    in_bps=excluded.in_bps, out_bps=excluded.out_bps,
                    last_seen=excluded.last_seen""",
             (device_id, row["name"], row["description"], row["ip"], row["prefix_len"], row["network"],
              row["admin_status"], row["oper_status"], row["speed"], row["duplex"],

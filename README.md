@@ -60,7 +60,8 @@ Standard layout, labelled Tools). The look follows the hub UI of the sibling pro
 - **Polling.** Every few minutes it logs in once per router and reads version, interfaces (with error counters and their
   24-hour growth, and traffic in / out with a graph), LLDP, BGP, OSPF, routes and the running-config
   (switches also VLANs, trunks, spanning tree and the MAC table). A device can also be polled over SNMP v1/v2c
-  (platform `snmp`: version and interfaces only). Anything a router stops reporting drops out. A failed poll (timeout, bad login) removes nothing.
+  (platform `snmp`: version and interfaces only), or over SSH and SNMP together, where SNMP fills only what SSH did
+  not answer. A community field may list several (`first,second`): the first that answers is used. Anything a router stops reporting drops out. A failed poll (timeout, bad login) removes nothing.
   Platforms: Cisco IOS / IOS-XE (SSH) and Palo Alto PAN-OS (XML API, set the device's platform to
   `paloalto_panos`; the same username and password as for SSH).
 - **Crawl.** LLDP neighbors that advertise an unknown management IP are listed on the Devices page and can be

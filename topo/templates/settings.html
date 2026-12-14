@@ -18,7 +18,7 @@ h3.sub-head { font-size: 13px; margin: 14px 0 6px; padding-top: 10px; border-top
                     <label for="d-username">ssh username</label><input id="d-username" name="username" autocomplete="off">
                     <label for="d-password">ssh password</label><input id="d-password" name="password" type="password" autocomplete="new-password">
                     <label for="d-enable_secret">enable secret</label><input id="d-enable_secret" name="enable_secret" type="password" autocomplete="new-password">
-                    <label for="d-snmp_community">snmp community</label><input id="d-snmp_community" name="snmp_community" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+                    <label for="d-snmp_community">snmp community</label><input id="d-snmp_community" name="snmp_community" title="One community, or several separated by commas: the first that answers is used" placeholder="public  or  first,second" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
                     <label for="d-snmp_version">snmp version</label>
                     <select id="d-snmp_version" name="snmp_version"><option value="">(environment, else 2c)</option><option value="2c">2c</option><option value="1">1</option></select>
                 </div>

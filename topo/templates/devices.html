@@ -43,11 +43,14 @@ td.poll-err { color: var(--red); }
         <div class="section-body">
             <div class="hint">Add one device by hand</div>
             <form class="inline" id="add-form">
-                <input type="text" name="hostname" placeholder="hostname">
                 <input type="text" name="mgmt_ip" placeholder="mgmt ip">
+                <input type="text" name="hostname" placeholder="hostname">
                 <input type="text" name="serial" placeholder="serial (optional)">
                 <input type="text" name="site" placeholder="site (optional)">
                 <button type="submit">Add</button>
+                <label title="With the hostname left empty, use the name the device reports when polled"><input type="checkbox" name="hostname_auto" checked autocomplete="off"> Set hostname from poll</label>
+                <label title="Poll with SSH as cisco_ios. Credentials: the device's own, then Settings, then env"><input type="checkbox" name="poll_ssh" autocomplete="off"> Poll SSH</label>
+                <label title="Poll with SNMP (version and interfaces). With Poll SSH, SNMP fills only what SSH did not answer"><input type="checkbox" name="poll_snmp" autocomplete="off"> Poll SNMP</label>
             </form>
             <div class="msg" id="add-msg"></div>
             <div class="hint" style="margin-top:12px">Or discover several</div>
@@ -83,9 +86,9 @@ td.poll-err { color: var(--red); }
 {% block scripts %}
 <script src="/static/colpick.js"></script>
 <script>
-// Columns chooser: Key and the five device facts after Last seen start hidden.
+// Columns chooser: Key, OS version, Platform and Serial start hidden.
 colPick.attach(document.getElementById('dev-table'), document.getElementById('dev-cols-btn'), 'confetti-topo-devices-columns',
-               [5, 9, 10, 11, 12, 13]);
+               [5, 11, 12, 13]);
 
 // A node is polled only when it came from a Confetti Traffic hub (platform confetti_node); any other node is not.
 function isUnpolled(d) { return d.platform === 'unknown' || (d.role === 'node' && d.platform !== 'confetti_node'); }
@@ -374,6 +377,9 @@ document.getElementById('add-form').addEventListener('submit', function (ev) {
         mgmt_ip: form.mgmt_ip.value.trim(),
         serial: form.serial.value.trim(),
         site: form.site.value.trim(),
+        hostname_auto: form.hostname_auto.checked,
+        poll_ssh: form.poll_ssh.checked,
+        poll_snmp: form.poll_snmp.checked,
     };
     var msg = document.getElementById('add-msg');
     msg.textContent = '';
@@ -467,6 +473,10 @@ ctxMenu.register('device', function (tr) {
     if (!d) { return null; }
     var isNode = isUnpolled(d);
     return { title: d.hostname, items: [
+        { label: 'Poll now', disabled: isNode || !d.enabled, action: function () {
+            var btn = document.createElement('button');   // pollDevice wants a button to disable
+            pollDevice(d.id, btn);
+        } },
         { label: 'Open device page', action: function () { go('/devices/' + d.id); } },
         { label: 'Open in new tab', action: function () { window.open('/devices/' + d.id, '_blank', 'noopener'); } },
         { label: 'Show on topology', action: function () { go('/topology?device=' + d.id); } },
@@ -478,10 +488,6 @@ ctxMenu.register('device', function (tr) {
             document.getElementById('dev-filter').value = d.site || '';
             renderDevices();
         }, disabled: !d.site },
-        { label: 'Poll now', disabled: isNode || !d.enabled, action: function () {
-            var btn = document.createElement('button');   // pollDevice wants a button to disable
-            pollDevice(d.id, btn);
-        } },
         { label: d.enabled ? 'Disable polling' : 'Enable polling', disabled: isNode && d.platform !== 'unknown', action: function () {
             fetch('/api/devices/' + d.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: d.enabled ? 0 : 1 }) }).then(loadDevices);

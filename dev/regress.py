@@ -5089,6 +5089,106 @@ def _():
     return p
 
 
+@check("R85", "a poll sets the hostname only where none was typed and the box was left ticked")
+def _():
+    # Constraint 67.
+    p = []
+    m, conn = fresh_db()
+    client = m["appmod"].app.test_client()
+    for i, (body, want) in enumerate((({}, "polled"), ({"hostname": "typed"}, "typed"),
+                                      ({"hostname_auto": False}, "mgmt:192.0.2.3"))):
+        body["mgmt_ip"] = "192.0.2.%d" % (i + 1)
+        did = client.post("/api/devices", json=body).get_json()["id"]
+        m["identity"].observe(conn, did, [("hostname", "polled%d" % i)], {}, source="poll")
+        conn.commit()
+        got = conn.execute("SELECT hostname FROM devices WHERE id = ?", (did,)).fetchone()[0]
+        need(got == ("polled%d" % i if want == "polled" else want), "%r: hostname is %r" % (body, got), p)
+    conn.close()
+    return p
+
+
+@check("R86", "with SSH and SNMP on one device SSH wins per task, SNMP fills only what SSH did not answer, and a failure deletes nothing")
+def _():
+    # Constraint 68.
+    p = []
+    m, conn = fresh_db()
+    from app import poller
+    client = m["appmod"].app.test_client()
+    add = lambda n, **body: client.post("/api/devices", json=dict(body, mgmt_ip="192.0.2.%d" % n))
+    for n, body, want in ((1, {"poll_ssh": True}, ("cisco_ios", 0)), (2, {"poll_snmp": True}, ("snmp", 0)),
+                          (3, {"poll_ssh": True, "poll_snmp": True}, ("cisco_ios", 1)), (4, {}, ("unknown", 0))):
+        got = add(n, **body).get_json()
+        need((got["platform"], got["also_snmp"]) == want, "%r gave %r" % (body, (got["platform"], got["also_snmp"])), p)
+    need(add(5, poll_ssh="yes").status_code == 400, "a text flag was accepted", p)
+    did = conn.execute("SELECT id FROM devices WHERE mgmt_ip = '192.0.2.3'").fetchone()[0]
+    need(client.put("/api/devices/%d" % did, json={"also_snmp": 2}).status_code == 400, "also_snmp 2 was accepted", p)
+
+    def fake(name):
+        def run(device, creds, *a):
+            for task in ("version", "interfaces"):
+                if not up[name]:
+                    yield task, False, None, name + " failed", None
+                elif task == "version":
+                    yield task, True, "", None, {"os_version": "1", "model": None, "serial": None,
+                                                 "hostname_hint": "rtr" if name == "ssh" else "rtr.lab.test"}
+                else:
+                    yield task, True, "", None, [{"name": name, "description": "", "admin_status": "up", "oper_status": "up",
+                                                  "ip": None, "prefix_len": None, "network": None, "speed": None,
+                                                  "duplex": None, "mtu": None, "input_errors": None, "crc_errors": None,
+                                                  "mac": "0000.0000.0001" if name == "ssh" else None}]
+        return run
+
+    real = poller.ssh_collector.run_tasks, poller.snmp_collector.run_tasks
+    poller.ssh_collector.run_tasks, poller.snmp_collector.run_tasks = fake("ssh"), fake("snmp")
+    names = lambda: [r[0] for r in conn.execute("SELECT name FROM interfaces WHERE device_id = ?", (did,))]
+    try:
+        for ssh_up, snmp_up, want, fails in ((True, True, "ssh", 0), (False, True, "snmp", 0), (False, False, "snmp", 1),
+                                             (True, False, "ssh", 0)):
+            up = {"ssh": ssh_up, "snmp": snmp_up}
+            conn.execute("UPDATE interfaces SET last_seen = '2026-01-01 00:00:00'")   # as if from an earlier poll
+            conn.commit()
+            res = poller.poll_now(did)
+            label = "ssh %s, snmp %s" % (ssh_up, snmp_up)
+            need(names() == [want], "%s: stored interfaces are %r" % (label, names()), p)
+            need(res["interfaces"]["ok"] == (ssh_up or snmp_up), "%s: task result %r" % (label, res["interfaces"]), p)
+            count = conn.execute("SELECT fail_count FROM devices WHERE id = ?", (did,)).fetchone()[0]
+            need(count == fails, "%s: fail_count is %d" % (label, count), p)
+            host = conn.execute("SELECT hostname FROM devices WHERE id = ?", (did,)).fetchone()[0]
+            need(host == "rtr", "%s: hostname is %r" % (label, host), p)
+            why = conn.execute("SELECT error FROM task_status WHERE device_id = ? AND task = 'version'", (did,)).fetchone()[0]
+            need(("snmp failed" in why) == (ssh_up and not snmp_up), "%s: version note is %r" % (label, why), p)
+        row = dict(name="ssh", description="", ip=None, prefix_len=None, network=None, admin_status="up",
+                   oper_status="up", speed=None, duplex=None, mtu=None)
+        from app.collectors import ssh
+        ssh._apply_interfaces(conn, did, [dict(row, mac="0000.0000.0001")], "2026-01-02 00:00:00")
+        ssh._apply_interfaces(conn, did, [row], "2026-01-03 00:00:00")
+        need(conn.execute("SELECT mac FROM interfaces WHERE device_id = ?", (did,)).fetchone()[0] == "0000.0000.0001",
+             "a poll without a MAC erased it", p)
+    finally:
+        poller.ssh_collector.run_tasks, poller.snmp_collector.run_tasks = real
+    from app.collectors import snmp
+    asked = []
+
+    def answer(tool, community, version, host, *oids):
+        asked.append((tool, community))
+        if community != "second":
+            raise snmp.SnmpError("SNMP request timed out")
+        return ""
+
+    real_run, snmp._run = snmp._run, answer
+    try:
+        got = {r[0]: r[1] for r in snmp.run_tasks({"mgmt_ip": "192.0.2.3"}, {"snmp_community": "first, second"})}
+        need(got == {"version": True, "interfaces": True}, "the second community was not used: %r" % got, p)
+        need([c for t, c in asked if t == "snmpget"] == ["first", "second"], "tried %r" % asked[:3], p)
+        need({c for t, c in asked if t == "snmpwalk"} == {"second"}, "walks used the wrong community", p)
+        got = [r[1] for r in snmp.run_tasks({"mgmt_ip": "192.0.2.3"}, {"snmp_community": "first,third"})]
+        need(got == [False, False], "no community answered, got %r" % got, p)
+    finally:
+        snmp._run = real_run
+    conn.close()
+    return p
+
+
 shutil.rmtree(TMP, ignore_errors=True)
 
 results.sort(key=lambda r: (len(r[1]), r[1]))

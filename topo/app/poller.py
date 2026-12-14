@@ -25,6 +25,7 @@ from . import platforms
 from . import pollerr
 from .collectors import hub as hub_collector
 from .collectors import panos as panos_collector
+from .collectors import snmp as snmp_collector
 from .collectors import ssh as ssh_collector
 
 _thread = None
@@ -245,38 +246,66 @@ def _poll_device(device_id, force=False):
             run = collector.run_tasks(dict(device), creds, wanted)
         else:
             run = collector.run_tasks(dict(device), creds)
-        for task, ok, _output, error, parsed in run:
-            if ok:
-                try:
-                    ssh_collector.apply_result(conn, device_id, task, parsed)
-                    conn.commit()
-                    any_ok = True
-                except identity.Conflict as exc:
-                    conn.rollback()
-                    ok = False
-                    error = "identity conflict: {}".format(exc)
-                except Exception as exc:
-                    conn.rollback()
-                    ok = False
-                    error = "apply failed: {}: {}".format(type(exc).__name__, exc)
+        def apply(task, ok, error, parsed):
+            if not ok:
+                return ok, error
+            try:
+                ssh_collector.apply_result(conn, device_id, task, parsed)
+                conn.commit()
+                return True, error
+            except identity.Conflict as exc:
+                conn.rollback()
+                return False, "identity conflict: {}".format(exc)
+            except Exception as exc:
+                conn.rollback()
+                return False, "apply failed: {}: {}".format(type(exc).__name__, exc)
 
+        def record(via, task, ok, error, since):
             received = db.sqlite_now()
             conn.execute(
                 """INSERT INTO poll_history
                        (device_id, transport, task, ok, error, output, started_at, received_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (device_id, transport, task, 1 if ok else 0, error, "", started, received),   # raw output: never read, holds configs
+                (device_id, via, task, 1 if ok else 0, error, "", since, received),   # raw output: never read, holds configs
             )
+            conn.commit()
+            return received
+
+        def keep(task, ok, error, at):
             unsupported = not ok and (error or "").startswith(pollerr.UNSUPPORTED)
             _save_status(conn, device_id, task, "ok" if ok else "unsupported" if unsupported else "failed",
-                         None if ok else error or "failed", received)
+                         None if ok else error or "failed", at)
             conn.commit()
             results[task] = {"ok": ok, "error": error}
+            errors.pop(task, None)
             if unsupported:
                 results[task]["unsupported"] = True
             elif not ok:
                 errors[task] = error or "failed"
-            started = received
+
+        for task, ok, _output, error, parsed in run:
+            ok, error = apply(task, ok, error, parsed)
+            any_ok = any_ok or ok
+            started = received = record(transport, task, ok, error, started)
+            keep(task, ok, error, received)
+        if device["also_snmp"] and transport in ("ssh", "xml_api"):
+            # SNMP second: it fills only a task the platform's own collector did not answer (constraint 68).
+            for task, ok, _output, error, parsed in snmp_collector.run_tasks(dict(device), creds):
+                answered = results.get(task, {}).get("ok")
+                if task == "version" and ok and parsed.get("hostname_hint"):
+                    # sysName carries the domain, the CLI hostname does not: keep the name the same either way.
+                    parsed["hostname_hint"] = parsed["hostname_hint"].split(".")[0]
+                if not answered:
+                    ok, error = apply(task, ok, error, parsed)
+                started = received = record("snmp", task, ok, error, started)
+                if ok and not answered:
+                    any_ok = True
+                    keep(task, ok, error, received)
+                elif answered and not ok:
+                    # The task stays ok; the SNMP fault shows in the Why column of the device page.
+                    conn.execute("UPDATE task_status SET error = ? WHERE device_id = ? AND task = ?",
+                                 (error or "SNMP failed", device_id, task))
+                    conn.commit()
         for task, error in skip.items():   # not asked this time: its stored status stays as it is
             results[task] = {"ok": False, "error": error, "unsupported": True, "skipped": True}
         if results:

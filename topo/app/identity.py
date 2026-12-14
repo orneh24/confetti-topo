@@ -229,7 +229,7 @@ def _key_rank(key):
     return 0
 
 
-def _update_device(conn, device_id, candidates, fields, now):
+def _update_device(conn, device_id, candidates, fields, now, keep_hostname=False):
     for kind, value in candidates:
         conn.execute(
             "INSERT OR IGNORE INTO device_aliases (device_id, kind, value, first_seen) "
@@ -250,6 +250,9 @@ def _update_device(conn, device_id, candidates, fields, now):
         value = fields.get(col) or alias_map.get(col)
         if value:
             updates[col] = value
+
+    if keep_hostname:
+        updates.pop("hostname", None)
 
     set_clause = ", ".join("{} = :{}".format(c, c) for c in updates if c != "id")
     conn.execute("UPDATE devices SET {} WHERE id = :id".format(set_clause), updates)
@@ -298,7 +301,7 @@ def observe(conn, device_id, candidates, fields, source, ref=""):
     drift. mgmt_ip isn't rechecked here at all (the poller reached the
     device at the address already on file, so it hasn't changed), and a
     hostname discovered by polling updates freely, same as a real rename
-    would in identity.ingest.
+    would in identity.ingest, unless devices.hostname_auto is 0.
     """
     candidates = [(k, _normalise(k, v)) for k, v in candidates]
     candidates = [(k, v) for k, v in candidates if v]
@@ -321,7 +324,8 @@ def observe(conn, device_id, candidates, fields, source, ref=""):
                 )
                 raise Conflict([device_id])
 
-    _update_device(conn, device_id, candidates, fields, now)
+    auto = conn.execute("SELECT hostname_auto FROM devices WHERE id = ?", (device_id,)).fetchone()
+    _update_device(conn, device_id, candidates, fields, now, keep_hostname=bool(auto) and not auto[0])
     conn.execute(
         """INSERT INTO device_sources (device_id, source, ref, first_seen, last_seen)
            VALUES (?, ?, ?, ?, ?)
