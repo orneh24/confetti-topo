@@ -3842,6 +3842,13 @@ boxes.forEach((a, i) => {
 // With no free spot the least covered one is taken, and the label is still there.
 const full = geo.placeLabels([{ id: 'x', w: 10, h: 10, spots: [{ x: 0, y: 0 }, { x: 22, y: 0 }] }], [nodeBox]);
 if (!full.x || full.x.left !== 17) { bad.push('no free spot: the least covered one must be taken'); }
+// A label asking for a gap moves on from a spot that only just clears the first one, and is placed with no roomy spot.
+const two = (spots2) => geo.placeLabels([{ id: 'a', w: 100, h: 14, gap: 14, spots: [{ x: 0, y: 0 }] },
+                                          { id: 'b', w: 100, h: 14, gap: 14, spots: spots2 }], []);
+const g = two([{ x: 0, y: 16 }, { x: 0, y: 40 }]);
+if (g.b.top - g.a.bottom < 14) { bad.push('labels must stand a gap apart where there is a spot for it'); }
+const tight = two([{ x: 0, y: 16 }]);
+if (!tight.b || tight.b.top !== 9) { bad.push('with no roomy spot the free one is taken'); }
 console.log(JSON.stringify([...new Set(bad)]));
 """
     tmp = os.path.join(TMP, "lanes_check.js")
@@ -3856,6 +3863,7 @@ console.log(JSON.stringify([...new Set(bad)]));
     need("setTimeout(fitLanes, 0)" in page, "topology.html: the lanes must be fitted again when nodes move", p)
     need("network.on('afterDrawing', drawLinkLabels)" in page and "label: '',                  // the page draws" in page,
          "topology.html: the page, not vis, must draw the link labels", p)
+    need("it.gap = it.size + 4;" in page, "topology.html: link labels must ask for a gap", p)
     need("placeLabels(items, nodes.concat(titleRects(pos)))" in page, "topology.html: labels must keep off nodes and area titles", p)
     need("labelAt(params.pointer.canvas)" in page, "topology.html: a click on a label must pick its link", p)
     return p
@@ -3936,7 +3944,7 @@ console.log(JSON.stringify(bad));
     dim = fn("dimMap")
     need(0 <= dim.find("findSearchNear()") < dim.find("toVisEdges("), "topology.html: the matches must be known before the links are drawn", p)
     need("if (searchHit[e.from] || searchHit[e.to]) { return true; }" in page, "topology.html: a match's links are never bundled", p)
-    need("items = tags.concat(items);" in page, "topology.html: the asked-for names must be placed with the link labels", p)
+    need("items = tags.concat(arrive, items);" in page, "topology.html: the asked-for names must be placed with the link labels", p)
     need("size = Math.max(NAME_MIN, 2 * Math.ceil(NAME_PX / network.getScale() / 2))" in page,
          "topology.html: a name tag must stay readable however far the map is zoomed out", p)
     need("close.onclick = function () { closeBundle(opened); };" in page, "topology.html: the link card needs Close bundle", p)
@@ -5361,11 +5369,19 @@ if (cables() !== '') { bad.push('Partial: a device that switched cables off keep
 @check("R91", "a tree uses the spare height, AS titles find a corner clear of the nodes, Ctrl+F finds a device")
 def _():
     # Constraint 73.
-    page, p = _page_node(("treeStretch", "asTitleSpot"), r"""
+    page, p = _page_node(("treeStretch", "asTitleSpot", "treeRoom"), r"""
 var AS_PAD = 10, CHAR_W = 0.6, TREE_STRETCH_MAX = 1.75, TREE_EDGE_W = 180, TREE_EDGE_H = 140;
 const wide = { a: { x: 0, y: 0 }, b: { x: 900, y: 0 }, c: { x: 0, y: 400 } };
 const f = treeStretch(wide, false, 1100, 1000);
 if (!(f > 1.5 && f <= 1.75)) { bad.push('a wide tree in a high window spreads its rows: ' + f); }
+var FIT_PAD = 30, FIT_FILL = 0.95;
+const fitOf = (w) => Math.min(1, FIT_FILL * 1100 / (w + TREE_EDGE_W + 60), FIT_FILL * 1000 / (400 + TREE_EDGE_H + 60));
+const room = treeRoom(wide, false, 1100, 1000);
+if (!(room >= 800 && fitOf(room) >= fitOf(900) - 1e-9)) { bad.push('a row may grow only as far as the zoom stays: ' + room); }
+const sepGap = (opt) => { const at = { a: { x: 0, y: 0 }, b: { x: 190, y: 0 } };
+    geo.separateAsBoxes(at, { a: 1, b: 2 }, (q) => ({ left: q.x - 80, right: q.x + 80, top: q.y - 32, bottom: q.y + 50 }), opt); return at.b.x - at.a.x; };
+if (!(sepGap({ pad: 10, room: 1000 }) > sepGap({ pad: 10 }) + 100 && sepGap({ pad: 10, room: 100 }) === sepGap({ pad: 10 }))) {
+    bad.push('AS boxes stand further apart only where there is room'); }
 if (treeStretch(wide, false, 1100, 500) !== 1) { bad.push('no spare height, no stretch'); }
 if (treeStretch({ a: { x: 0, y: 0 } }, false, 1100, 1000) !== 1) { bad.push('one row is left alone'); }
 function rectsMeet(a, b, m) { return a.left < b.right + m && b.left < a.right + m && a.top < b.bottom + m && b.top < a.bottom + m; }
@@ -5378,6 +5394,27 @@ if (rectsMeet(asTitleSpot(part, title, [node]), node, 0)) { bad.push('the title 
     need("network.on('afterDrawing', drawAsTitles)" in page and "size: (n.ghost ? 14 : 24) * iconScale()" in page, "topology.html: titles over links, icon sizes", p)
     need("String(ev.key).toLowerCase() !== 'f'" in page and 'id="icon-size-sel"' in page, "topology.html: Ctrl+F and the Size list", p)
     need("data.edges.length > CROWDED_LINKS * devCount" in page, "topology.html: a crowded map combines links unless chosen", p)
+    return p
+
+
+@check("R92", "a link into a device reached on two addresses says which one, at the right end; one address says nothing")
+def _():
+    # Constraint 74.
+    page, p = _page_node((), r"""
+const names = { 'dev:1': 'sw', 'dev:2': 'rtr', 'dev:3': 'fw' };
+const def = (id, from, ip) => ({ id: id, from: from, to: 'dev:1', layer: 'default', details: [{ reported_by: names[from], next_hop: ip }] });
+if (arrivalTags([def('a', 'dev:2', '192.0.2.1'), def('b', 'dev:3', '192.0.2.1')], names).length) { bad.push('one address: no tag'); }
+const two = arrivalTags([def('a', 'dev:2', '198.51.2.2'), def('b', 'dev:3', '198.51.253.1')], names);
+if (two.map((t) => t.node + ' ' + t.text).join() !== 'dev:1 .2.2,dev:1 .253.1') { bad.push('two addresses: short tags: ' + JSON.stringify(two)); }
+const far = arrivalTags([def('a', 'dev:2', '10.0.0.1'), def('b', 'dev:3', '192.0.2.1')], names);
+if (far.map((t) => t.text).join() !== '10.0.0.1,192.0.2.1') { bad.push('nothing shared: the whole address'); }
+// A session reported by the 'to' end names the address of the 'from' end.
+const ses = (id, by, ip) => ({ id: id, from: 'dev:2', to: 'dev:3', layer: 'bgp', details: [{ reported_by: by, peer_ip: ip }] });
+const peer = arrivalTags([ses('s', 'fw', '198.51.100.1'), ses('t', 'fw', '198.51.100.5'), ses('u', 'rtr', '203.0.113.1')], names);
+if (peer.map((t) => t.node).join() !== 'dev:2,dev:2') { bad.push('the address belongs to the end that did not report it: ' + JSON.stringify(peer)); }
+""", "r92.js", geo_names=("arrivalTags",))
+    need("arrivalItems(ctx, pos)" in page and "items = tags.concat(arrive, items);" in page, "topology.html: the address tags must be placed", p)
+    need("hit.at ? String(hit.e.id) : hit.id" in page, "topology.html: a click on a tag picks its link", p)
     return p
 
 

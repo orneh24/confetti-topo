@@ -231,6 +231,7 @@ function keepOutOfAs(pos, asOf, rectOf, opt) {
 // box) all move by the same amount, so the row keeps its order and spacing. Same arguments as keepOutOfAs; returns {id: {x, y}}
 // for the nodes moved; stops after 60 rounds. A push that would put a node with an AS inside a box of another AS is not made.
 var AS_SEP_ROOM = 36;   // map units left between the drawn boxes: enough to see that they are two
+var AS_SEP_WIDE = 180;  // and this much more where the window has room (opt.room)
 function separateAsBoxes(pos, asOf, rectOf, opt) {
     var o = Object.assign({ pad: 10, vertical: false }, opt || {});
     var lo = o.vertical ? 'top' : 'left', hi = o.vertical ? 'bottom' : 'right';
@@ -255,16 +256,34 @@ function separateAsBoxes(pos, asOf, rectOf, opt) {
         });
         return n;
     }
+    // opt.room: the map may be this long along the line without being zoomed out. What a line has left is shared between
+    // the gaps of its boxes, so AS stand further apart where there is room for it.
+    var wide = {};
+    function lineOf(part) { var r = rectOf(pos[part.ids[0]]); return Math.round((r[clo] + r[chi]) / 2); }
+    if (o.room) {
+        var start = Math.min.apply(null, ids.map(function (id) { return pos[id][axis]; })), lines = {};
+        boxesOf().filter(oneLine).forEach(function (p) { (lines[lineOf(p)] = lines[lineOf(p)] || []).push(p); });
+        Object.keys(lines).forEach(function (k) {
+            var row = lines[k].sort(function (a, b) { return a.box[lo] - b.box[lo]; });
+            if (row.length < 2) { return; }
+            var end = Math.max.apply(null, ids.filter(function (id) {
+                var r = rectOf(pos[id]); return Math.abs((r[clo] + r[chi]) / 2 - k) < 1; }).map(function (id) { return pos[id][axis]; }));
+            var spare = start + o.room - end;
+            row.slice(1).forEach(function (p, i) { spare -= Math.max(0, 2 * o.pad + AS_SEP_ROOM - (p.box[lo] - row[i].box[hi])); });
+            wide[k] = Math.max(0, Math.min(AS_SEP_WIDE, spare / (row.length - 1)));
+        });
+    }
     for (var round = 0; round < 60; round++) {
         var parts = boxesOf(), found = null;
         for (var a = 0; a < parts.length && !found; a++) {
             for (var b = a + 1; b < parts.length && !found; b++) {
                 var first = parts[a].box[lo] <= parts[b].box[lo] ? parts[a] : parts[b], second = first === parts[a] ? parts[b] : parts[a];
                 var gap = second.box[lo] - first.box[hi], sig = first.ids.join() + '|' + second.ids.join();
-                if (!skip[sig] && String(first.asn) !== String(second.asn) && gap < 2 * o.pad + AS_SEP_ROOM - 0.5 && second.box[lo] > first.box[lo] &&
+                var want = 2 * o.pad + AS_SEP_ROOM + (oneLine(first) && oneLine(second) && lineOf(first) === lineOf(second) ? wide[lineOf(first)] || 0 : 0);
+                if (!skip[sig] && String(first.asn) !== String(second.asn) && gap < want - 0.5 && second.box[lo] > first.box[lo] &&
                     first.box[clo] < second.box[chi] && second.box[clo] < first.box[chi] && (oneLine(second) || oneLine(first))) {
-                    found = oneLine(second) ? { box: second.box, by: 2 * o.pad + AS_SEP_ROOM - gap, right: true, sig: sig }
-                                            : { box: first.box, by: -(2 * o.pad + AS_SEP_ROOM - gap), right: false, sig: sig };
+                    found = oneLine(second) ? { box: second.box, by: want - gap, right: true, sig: sig }
+                                            : { box: first.box, by: -(want - gap), right: false, sig: sig };
                 }
             }
         }
@@ -430,27 +449,57 @@ function curvePoint(a, b, smooth, t) {
              y: (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * vy + t * t * b.y };
 }
 
+// Which address a link arrives at, for a device that links reach on two or more: a default route names its next hop, a BGP,
+// OSPF or IPsec report names the other end's address. edges: [{id, from, to, layer, details}]; hostnames: {node id: name}.
+// Returns [{edge, node, ip, text}]; text drops the leading parts all of that device's addresses share, keeping at least two.
+function arrivalTags(edges, hostnames) {
+    var at = {}, out = [], seen = {};
+    edges.forEach(function (e) {
+        (e.details || []).forEach(function (d) {
+            var ip = e.layer === 'default' ? d.next_hop : d.peer_ip;
+            var node = e.layer === 'default' || hostnames[e.from] === d.reported_by ? e.to : e.from;
+            var key = e.id + '|' + node + '|' + ip;
+            if (!ip || String(node).indexOf('dev:') !== 0 || seen[key]) { return; }
+            seen[key] = true;
+            (at[node] = at[node] || []).push({ edge: e.id, node: node, ip: ip });
+        });
+    });
+    Object.keys(at).forEach(function (node) {
+        var parts = at[node].map(function (t) { return t.ip.split('.'); });
+        if (at[node].every(function (t) { return t.ip === at[node][0].ip; })) { return; }
+        var same = 0;
+        while (same < 2 && parts.every(function (p) { return p[same] === parts[0][same]; })) { same++; }
+        at[node].forEach(function (t, i) { t.text = (same ? '.' : '') + parts[i].slice(same).join('.'); out.push(t); });
+    });
+    return out;
+}
+
 // Link labels that do not cover each other. items: [{id, w, h, spots: [{x, y}]}], most important first, spots best first;
 // obstacles: boxes no label should cover (nodes with their names, area titles). Each label takes the first spot that is
-// free, else the one covering the least. Returns {id: box}.
+// free, else the one covering the least. An item with a gap wants that much clear between itself and the other labels too:
+// the first of its spots that has it wins (they are nearest the line first), else the first free one. Returns {id: box}.
 function placeLabels(items, obstacles) {
-    var taken = obstacles.slice(), out = {};
-    function covered(box) {
-        return taken.reduce(function (sum, o) {
+    var taken = obstacles.slice(), labels = [], out = {};
+    function covered(box, list) {
+        return list.reduce(function (sum, o) {
             var w = Math.min(box.right, o.right) - Math.max(box.left, o.left);
             var h = Math.min(box.bottom, o.bottom) - Math.max(box.top, o.top);
             return sum + (w > 0 && h > 0 ? w * h : 0);
         }, 0);
     }
     items.forEach(function (it) {
-        var best = null;
-        for (var i = 0; i < it.spots.length && !(best && best.cover === 0); i++) {
+        var best = null, roomy = null, gap = it.gap || 0;
+        for (var i = 0; i < it.spots.length; i++) {
+            if (roomy || (best && best.cover === 0 && !gap)) { break; }
             var p = it.spots[i];
             var box = { left: p.x - it.w / 2, right: p.x + it.w / 2, top: p.y - it.h / 2, bottom: p.y + it.h / 2 };
-            var cover = covered(box);
+            var cover = covered(box, taken);
             if (!best || cover < best.cover) { best = { box: box, cover: cover }; }
+            if (gap && cover === 0 &&
+                !covered({ left: box.left - gap, right: box.right + gap, top: box.top - gap, bottom: box.bottom + gap }, labels)) { roomy = box; }
         }
-        if (best) { out[it.id] = best.box; taken.push(best.box); }
+        var chosen = roomy || (best && best.box);
+        if (chosen) { out[it.id] = chosen; taken.push(chosen); labels.push(chosen); }
     });
     return out;
 }
@@ -500,7 +549,7 @@ function spreadFree(ids, pos) {
 }
 
 if (typeof module !== 'undefined') {
-    module.exports = { spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
+    module.exports = { arrivalTags: arrivalTags, spreadFree: spreadFree, seedBelow: seedBelow, rowPair: rowPair, ROW_MAX_R: ROW_MAX_R, unionRect: unionRect, rectsMeet: rectsMeet, asAreas: asAreas, deviceBox: deviceBox, inBox: inBox,
                        sharedOutliers: sharedOutliers, sharedCandidates: sharedCandidates, laneOffsets: laneOffsets, laneSmooth: laneSmooth,
                        curvePoint: curvePoint, placeLabels: placeLabels, combineLinks: combineLinks,
                        treeRows: treeRows, separateAsBoxes: separateAsBoxes, keepOutOfAs: keepOutOfAs, homeGroups: homeGroups,

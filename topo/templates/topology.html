@@ -233,6 +233,7 @@ button.active { border-color: var(--cyan); color: var(--text); background: var(-
         <div class="row"><span class="ln" style="border-color:var(--pink);border-top-width:3px"></span>IPsec VPN tunnel</div>
         <div class="row"><span class="ln" style="border-color:var(--green)"></span>Default route: arrow points at the next hop's device</div>
         <div class="row"><span class="ln" style="border-color:var(--orange)"></span>Connected: devices with an address in the same subnet (3 or more meet at a small subnet dot)</div>
+        <div class="row"><span class="ln" style="border-top-width:0"></span>A small tag such as .2.2 at the end of a link: the address the link arrives at, on a device reached on more than one</div>
         <div class="row"><span class="ln" style="border-color:var(--text-dim);border-top-width:3px"></span>Combine links: several links between the same two nodes with no problem reported. The tags on it name each kind (VPN, DEF default route, NET same subnet) in its colour; click it for each link</div>
         <div class="row"><span class="ln" style="border-color:var(--yellow);border-top-style:dotted"></span>BGP session that is flapping (went down and up again several times in the last hour)</div>
         <div class="row"><span class="ln" style="border-color:var(--red);border-top-style:dashed"></span>BGP/OSPF session that is not Established / FULL, an IPsec tunnel that is down, or a cable or subnet port that is down</div>
@@ -716,6 +717,8 @@ function layoutLabels(ctx) {
         key += [e.id, e.mapLabel, size, big, alpha, e.color && e.color.color, e.smooth && e.smooth.roundness].join(' ') + ';';
         if (e.tags) { key += e.tags.map(function (t) { return t.colour; }).join(' ') + ';'; }
     });
+    var arrive = arrivalItems(ctx, pos);
+    arrive.forEach(function (t) { key += [t.id, t.lines[0], t.size, t.alpha, t.colour].join(' ') + ';'; });
     var tags = nameTags(ctx, pos);
     tags.forEach(function (t) { key += [t.id, t.lines[0], t.size, t.rank].join(' ') + ';'; });
     // A picked link's label must not end up above the map's top edge, where the toolbar is.
@@ -734,6 +737,7 @@ function layoutLabels(ctx) {
         it.w = it.tags ? it.tags.reduce(function (sum, t) { return sum + t.w; }, 0)
                        : Math.max.apply(null, it.lines.map(function (l) { return ctx.measureText(l).width; })) + 2 * LABEL_PAD + LABEL_PAD;
         it.h = it.lines.length * (it.size + 2) + 2;
+        it.gap = it.size + 4;   // one empty line to the next label (name tags ask for none)
         var a = pos[it.e.from], b = pos[it.e.to];
         it.spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.22, 0.78].map(function (t) { return curvePoint(a, b, it.e.smooth, t); });
         // Then just above or below the line, further each time.
@@ -747,7 +751,7 @@ function layoutLabels(ctx) {
             });
         });
     });
-    items = tags.concat(items);   // the names asked for are placed before the link labels
+    items = tags.concat(arrive, items);   // the names asked for, then the addresses at the link ends, then the link labels
     var boxes = placeLabels(items, nodes.concat(titleRects(pos)));
     items.forEach(function (it) {
         it.box = boxes[it.id];
@@ -770,6 +774,49 @@ function layoutLabels(ctx) {
     });
     drawnLabels = { key: key, list: items };
     return items;
+}
+
+// The address a link arrives at, as a small label on the link just before the device (arrivalTags), so two addresses of one
+// device can be told apart. A combined line carries those of its links. Tags of one address that would touch are one.
+function arrivalItems(ctx, pos) {
+    var size = wantedSize(10);
+    if (labelMode === 'off' || cmpOn() || !rawData || size * network.getScale() < LABEL_MIN_PX) { return []; }
+    var drawnAs = {}, names = {}, out = [];
+    Object.keys(combinedMembers).forEach(function (id) {
+        combinedMembers[id].forEach(function (e) { drawnAs[edgeKey(e)] = id; });
+    });
+    rawData.nodes.forEach(function (n) { names[n.id] = n.hostname || n.label; });
+    arrivalTags(lastEdges.map(function (e) {
+        return { id: drawnAs[edgeKey(e)] || edgeKey(e), from: e.from, to: e.to, layer: e.layer, details: e.details };
+    }), names).forEach(function (t) {
+        var e = edgeSet.get(t.edge), n = nodeSet.get(t.node);
+        if (!e || e.hidden || !n || !pos[e.from] || !pos[e.to]) { return; }
+        if (labelMode === 'hover' && t.edge !== hoveredEdge && t.edge !== selectedLink) { return; }
+        ctx.font = size + LABEL_FACE;
+        var a = pos[e.from], b = pos[e.to], r = iconReach(n), h = size + 4, len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        var it = { id: 'at|' + t.edge + '|' + t.node + '|' + t.ip, e: e, at: t.node + '|' + t.ip, size: size, big: false,
+                   lines: [t.text], w: ctx.measureText(t.text).width + 3 * LABEL_PAD, h: h, spots: [],
+                   alpha: e.color && e.color.opacity !== undefined ? Math.min(1, e.color.opacity / (e.faint || 1)) : 1,
+                   colour: e.color && e.color.color };
+        // Just outside the icon and its name first, then further along the link, then beside it, further out each time.
+        var along = [0, 1, 2, 3, 4, 5, 6, 7].map(function (step) {
+            var f = Math.min(0.5, (r + 24 + step * h) / len);
+            return curvePoint(a, b, e.smooth, e.from === t.node ? f : 1 - f);
+        });
+        [0, 1, 2, 3].forEach(function (out) {
+            along.forEach(function (p) {
+                var x = out * it.w / 2, y = out * h;
+                if (!out) { it.spots.push(p, { x: p.x + it.w / 2 + 3, y: p.y }, { x: p.x - it.w / 2 - 3, y: p.y }); return; }
+                it.spots.push({ x: p.x + it.w / 2 + 3 + x, y: p.y }, { x: p.x - it.w / 2 - 3 - x, y: p.y },
+                              { x: p.x, y: p.y + y }, { x: p.x, y: p.y - y });
+            });
+        });
+        var near = out.some(function (o) {
+            return o.at === it.at && Math.abs(o.spots[0].x - it.spots[0].x) < it.w && Math.abs(o.spots[0].y - it.spots[0].y) < h * 1.5;
+        });
+        if (!near) { out.push(it); }
+    });
+    return out;
 }
 
 // How far a node's icon reaches from its middle (vis draws an image 2 x size high).
@@ -849,7 +896,7 @@ function drawLinkLabels(ctx) {
 // The link whose label is at a point of the map, or null.
 function labelAt(p) {
     var hit = drawnLabels.list.filter(function (it) { return inBox(it.box, p); })[0];
-    return hit ? hit.id : null;
+    return hit ? (hit.at ? String(hit.e.id) : hit.id) : null;   // an address tag picks its link
 }
 
 // A device's site ('' = none), or null for anything that is not a device (unknown nodes, groups, subnets).
@@ -1163,6 +1210,7 @@ function mapRoom() {
     return { left: legendW, right: listW, w: Math.max(wrapW * 0.3, wrapW - legendW - listW), h: wrapH };
 }
 
+var FIT_FILL = 0.95;   // fitMap leaves this much of the room, FIT_PAD more on each side
 function fitMap(ids) {
     var part = !!(ids && ids.length);
     var list = part ? ids : nodeSet.getIds();
@@ -1176,8 +1224,8 @@ function fitMap(ids) {
             var areas = compareBoxes();
             Object.keys(areas).forEach(function (k) { box = unionRect(box, areas[k]); });
         }
-        var scale = Math.min(part ? 1.5 : 1, 0.95 * freeW / (box.right - box.left + 2 * FIT_PAD),
-                             0.95 * wrapH / (box.bottom - box.top + 2 * FIT_PAD));
+        var scale = Math.min(part ? 1.5 : 1, FIT_FILL * freeW / (box.right - box.left + 2 * FIT_PAD),
+                             FIT_FILL * wrapH / (box.bottom - box.top + 2 * FIT_PAD));
         network.moveTo({ position: { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, scale: scale,
                          offset: { x: (legendW - listW) / 2, y: 0 } });
         labelSize();
@@ -1472,6 +1520,16 @@ function treePositions(data, masterId, options) {
 // way. The rows are spread into it: links and their labels get room, and nothing gets smaller. Returns the factor for
 // the row direction, 1 to TREE_STRETCH_MAX; pos: {id: {x, y}}; freeW x freeH: the room the map has on screen.
 var TREE_STRETCH_MAX = 1.75, TREE_EDGE_W = 180, TREE_EDGE_H = 140;   // a node's icon, name and box round the places
+// About how long a row (left to right: a column) may be before the fitted map gets clearly smaller: on a narrow map the
+// zoom may give up about a tenth, for AS that stand apart.
+function treeRoom(pos, leftRight, freeW, freeH) {
+    var xs = [], ys = [];
+    Object.keys(pos).forEach(function (id) { xs.push(pos[id].x); ys.push(pos[id].y); });
+    var w = Math.max.apply(null, xs) - Math.min.apply(null, xs), h = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+    var edgeW = TREE_EDGE_W + 2 * FIT_PAD, edgeH = TREE_EDGE_H + 2 * FIT_PAD;
+    var fit = Math.min(1, FIT_FILL * freeW / (w + edgeW), FIT_FILL * freeH / (h + edgeH));   // the zoom fitMap takes
+    return leftRight ? FIT_FILL * freeH / fit - edgeH : FIT_FILL * freeW / fit - edgeW;
+}
 function treeStretch(pos, leftRight, freeW, freeH) {
     var xs = [], ys = [];
     Object.keys(pos).forEach(function (id) { xs.push(pos[id].x); ys.push(pos[id].y); });
@@ -2061,9 +2119,12 @@ function load() {
             // Constraint 63: a node with no AS is moved out of an AS box along its row (column), so it does not read as a member.
             var asOf = {};
             data.nodes.forEach(function (n) { if (n.asn !== null && n.asn !== undefined) { asOf[n.id] = n.asn; } });
-            var asOpt = { pad: AS_PAD, vertical: layoutMode === 'tree-lr' };
+            var asOpt = { pad: AS_PAD, vertical: layoutMode === 'tree-lr', room: treeRoom(tree, layoutMode === 'tree-lr', room.w, room.h) };
             separateAsBoxes(tree, asOf, asRect, asOpt);   // neighbouring AS boxes in one row first: it moves nodes the next call sees
             keepOutOfAs(tree, asOf, asRect, asOpt);
+            // Spread sideways, the zoom is set by the width: the rows take up the height that then is left.
+            var again = treeStretch(tree, along === 'x', room.w, room.h);
+            Object.keys(tree).forEach(function (id) { tree[id][along] *= again; });
         }
         if (tree) {
             var tkey = treeKey(data, root);
