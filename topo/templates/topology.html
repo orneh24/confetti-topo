@@ -359,7 +359,7 @@ function oneVisNode(n, GROUP_COLOR) {
                 label: n.label,
                 shape: 'image',
                 image: deviceIcon(n.device_type, line, themeColor('--bg-card'), vendorOn() && !zoomedOut ? n.vendor : '', themeColor('--text')),
-                size: (n.ghost ? 14 : 24) * iconScale(),   // vis fixes the image height at 2 x size, so a wider vendor image keeps the same icon size
+                size: iconHalf(n),   // vis fixes the image height at 2 x size, so a wider vendor image keeps the same icon size
                 // vis paints a pale blue square behind an image unless the background is set: make it clear.
                 color: { background: 'rgba(0,0,0,0)', border: 'rgba(0,0,0,0)',
                          highlight: { background: 'rgba(0,0,0,0)', border: themeColor('--text') },
@@ -483,6 +483,9 @@ var ICON_SCALE = { small: 0.75, medium: 1, large: 1.4 };
 function iconScale() {
     return ICON_SCALE[document.getElementById('icon-size-sel').value] || 1;
 }
+// Half the icon's height. Servers and other hosts are drawn smaller, so the network devices stand out.
+var SERVER_TYPES = ['linux', 'host'];
+function iconHalf(n) { return (n.ghost ? 14 : (SERVER_TYPES.indexOf(n.device_type) >= 0 ? 16 : 24)) * iconScale(); }
 function applyIconSize() {
     // mapgeo.js: where a name lies under its node, for the links that bend round it.
     NAME_TOP = 24 * iconScale() - 2;
@@ -691,7 +694,7 @@ function titleRects(pos) {
 
 function layoutLabels(ctx) {
     var scale = network.getScale(), pos = network.getPositions(), items = [];
-    var key = [wantedSize(10), wantedSize(12), asAreasOn(), layoutMode, treeOn, asHover ? asHover.asn : ''].join() + ';';
+    var key = [wantedSize(10), wantedSize(12), asAreasOn(), layoutMode, treeOn, asHover ? asHover.asn : '', hoveredEdge, selectedLink].join() + ';';
     // The nodes' own boxes, not only their places: a name drawn larger takes more room. A name vis does not draw (too
     // small, or drawn by the page as a tag) takes none: that node is only its icon.
     var tagged = {};
@@ -754,7 +757,11 @@ function layoutLabels(ctx) {
         });
     });
     items = tags.concat(arrive, items);   // the names asked for, then the addresses at the link ends, then the link labels
-    var boxes = placeLabels(items, nodes.concat(titleRects(pos), groupTagRects));
+    var boxes = placeLabels(items, nodes.concat(titleRects(pos), groupTagRects, screenWalls()));
+    var solid = nodes.concat(titleRects(pos));
+    items = items.filter(function (it) {
+        return !it.at || String(it.e.id) === hoveredEdge || String(it.e.id) === selectedLink || !coveredTag(boxes[it.id], solid);
+    });
     items.forEach(function (it) {
         it.box = boxes[it.id];
         if (it.node) {   // a name that could not stay by its icon points back to it
@@ -776,6 +783,29 @@ function layoutLabels(ctx) {
     });
     drawnLabels = { key: key, list: items };
     return items;
+}
+
+// An address tag with no clear place would lie on a node's name or a title: it is left out (the link's card has the
+// address; a tag shows while its link is pointed at).
+// Only while the whole map is in view: zoomed in, they would drag the labels of lines that are off the screen into it.
+function screenWalls() {
+    var net = network.body.container, a = network.DOMtoCanvas({ x: 0, y: 0 }), z = network.DOMtoCanvas({ x: net.offsetWidth, y: net.offsetHeight }), far = 1e5;
+    if (Object.values(network.getPositions()).some(function (p) { return p.x < a.x || p.x > z.x || p.y < a.y || p.y > z.y; })) { return []; }
+    var walls = [{ left: a.x - far, right: a.x, top: a.y - far, bottom: z.y + far }, { left: z.x, right: z.x + far, top: a.y - far, bottom: z.y + far },
+                 { left: a.x, right: z.x, top: a.y - far, bottom: a.y }, { left: a.x, right: z.x, top: z.y, bottom: z.y + far }];
+    // The floating boxes too: a label under one cannot be read.
+    var map = net.getBoundingClientRect();
+    ['filter-marker', 'legend-box'].forEach(function (name) {
+        var el = document.getElementById(name), r = el && el.offsetWidth ? el.getBoundingClientRect() : null;
+        if (!r) { return; }
+        var from = network.DOMtoCanvas({ x: r.left - map.left, y: r.top - map.top }), to = network.DOMtoCanvas({ x: r.right - map.left, y: r.bottom - map.top });
+        walls.push({ left: from.x, top: from.y, right: to.x, bottom: to.y });
+    });
+    return walls;
+}
+
+function coveredTag(box, obstacles) {
+    return obstacles.some(function (o) { return box.left < o.right && box.right > o.left && box.top < o.bottom && box.bottom > o.top; });
 }
 
 // The address a link arrives at, as a small label on the link just before the device (arrivalTags), so two addresses of one
@@ -1267,6 +1297,14 @@ function tuckUnknown() {
 
 // Devices that had no saved place end clear of every other node (physics pulls each to its hub, so some land on each other).
 var seeded = [];
+// Puts a seeded device at its place under the map. One with no shown link also stays there: physics has nothing to pull it
+// back with and would push it far off.
+function seedAt(item, place, edges) {
+    if (!place) { return; }
+    item.x = place.x;
+    item.y = place.y;
+    if (!edges.some(function (e) { return e.from === item.id || e.to === item.id; })) { item.physics = false; }
+}
 function spreadSeeded() {
     var ids = seeded;
     seeded = [];
@@ -1318,13 +1356,40 @@ function mapRoom() {
     return { left: legendW, right: listW, w: Math.max(wrapW * 0.3, wrapW - legendW - listW), h: wrapH };
 }
 
+// The height of a floating panel when a node lies under it (0 when none does, or the panel is not on screen).
+function underPanel(ids, el) {
+    if (!el || !el.offsetWidth) { return 0; }
+    var r = el.getBoundingClientRect(), map = network.body.container.getBoundingClientRect();
+    var hit = ids.some(function (id) {
+        if (!nodeSet.get(id) || nodeSet.get(id).hidden) { return false; }
+        var b = network.getBoundingBox(id), a = network.canvasToDOM({ x: b.left, y: b.top }), z = network.canvasToDOM({ x: b.right, y: b.bottom });
+        return a.x + map.left < r.right && z.x + map.left > r.left && a.y + map.top < r.bottom && z.y + map.top > r.top;
+    });
+    return hit ? r.height + 12 : 0;
+}
+
+var FIT_KEEP = 0.9;   // the least share of the zoom that keeping nodes off a floating box may leave
 var FIT_FILL = 0.95;   // fitMap leaves this much of the room, FIT_PAD more on each side
 function fitMap(ids) {
     var part = !!(ids && ids.length);
     var list = part ? ids : nodeSet.getIds();
     var free = mapRoom(), legendW = free.left, listW = free.right, wrapH = free.h, freeW = free.w;
-    // A few passes: the names grow when the zoom goes down (labelSize), and that can widen the boxes.
-    for (var pass = 0; pass < 3; pass++) {
+    // A few passes: the names grow when the zoom goes down (labelSize), and that can widen the boxes. The FILTERED box and
+    // the closed legend lie over a corner of the map: only when a node ends up under one is its height kept free, and only
+    // when that costs little zoom.
+    var top = 0, bottom = 0, plain = 0;
+    for (var pass = 0; pass < 10; pass++) {
+        if (pass === 3) {
+            plain = network.getScale();
+            top = underPanel(list, document.getElementById('filter-marker'));
+            bottom = underPanel(list, document.getElementById('legend-box'));
+            if (!top && !bottom) { break; }
+        }
+        // Too costly: give up the FILTERED box's height (the larger one) first, then the legend's too.
+        if (pass === 5 || pass === 7) {
+            if (network.getScale() >= FIT_KEEP * plain) { break; }
+            if (pass === 5) { top = 0; } else { bottom = 0; }
+        }
         network.redraw();   // vis measures the boxes while it draws: nodes just moved or renamed need a draw first
         var box = nodeBounds(list);
         if (!box) { return; }
@@ -1333,12 +1398,14 @@ function fitMap(ids) {
             Object.keys(areas).forEach(function (k) { box = unionRect(box, areas[k]); });
         }
         var scale = Math.min(part ? 1.5 : 1, FIT_FILL * freeW / (box.right - box.left + 2 * FIT_PAD),
-                             FIT_FILL * wrapH / (box.bottom - box.top + 2 * FIT_PAD));
+                             FIT_FILL * (wrapH - top - bottom) / (box.bottom - box.top + 2 * FIT_PAD));
         network.moveTo({ position: { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }, scale: scale,
-                         offset: { x: (legendW - listW) / 2, y: 0 } });
+                         offset: { x: (legendW - listW) / 2, y: (top - bottom) / 2 } });
         labelSize();
     }
     zoomDetail();
+    drawnLabels.key = null;   // the labels are placed again, inside the screen as it is now
+    network.redraw();
 }
 
 // Zoomed out, the name of a known device is drawn larger on the map so it stays about NAME_PX high on screen, but only as
@@ -1782,7 +1849,9 @@ function placeSubnets(data, pos) {
         var oneSite = members.every(function (id) { return nodeSiteOf(data, id) === nodeSiteOf(data, members[0]); });
         var p = { x: mean(members.map(function (id) { return pos[id].x; })) + 85,
                   y: oneSite ? Math.max.apply(null, ys) + 80 : mean(ys) + 80 };
-        while (taken.some(function (t) { return Math.abs(t.x - p.x) < 100 && Math.abs(t.y - p.y) < 40; })) { p.y += 40; }
+        // Nor on a node of another row (its icon and name).
+        var onNode = function () { return Object.keys(pos).some(function (id) { return id !== n.id && id.indexOf('subnet:') !== 0 && Math.abs(pos[id].x - p.x) < 100 && Math.abs(pos[id].y - p.y) < 70; }); };
+        while (taken.some(function (t) { return Math.abs(t.x - p.x) < 100 && Math.abs(t.y - p.y) < 40; }) || onNode()) { p.y += 40; }
         taken.push(p);
         pos[n.id] = p;
     });
@@ -2225,6 +2294,12 @@ function load() {
         });
         var treeOpt = layoutMode === 'tree-lr' ? { leftRight: true, gapX: 130, gapY: 260, subGap: lrSubGap(data) } : {};
         treeOpt.lead = lead;
+        // Top down only: in a column (left to right) the boxes are flat enough, and the room would cost zoom.
+        if (asAreasOn() && layoutMode !== 'tree-lr') {   // a node with no AS right beside an AS box would be moved far off it (keepOutOfAs)
+            var asIn = {};
+            data.nodes.forEach(function (n) { asIn[n.id] = n.asn === null || n.asn === undefined ? '' : String(n.asn); });
+            treeOpt.apart = function (a, b) { return asIn[a] === asIn[b] ? 0 : AS_BESIDE; };
+        }
         var tree = root ? treePositions(data, root, treeOpt) : null;
         var treeChanged = false;
         if (tree) {
@@ -2367,7 +2442,7 @@ function load() {
             // New nodes start under the map, not round its middle where physics would pile them on the placed ones.
             // (devices only: an unknown node starts where physics puts it, by its device)
             var below = seedBelow(newFree.filter(isDeviceItem).map(function (it) { return it.id; }), Object.values(network.getPositions(nodeSet.getIds())));
-            newFree.forEach(function (it) { if (below[it.id]) { it.x = below[it.id].x; it.y = below[it.id].y; } });
+            newFree.forEach(function (it) { seedAt(it, below[it.id], data.edges); });
             seeded = newFree.filter(isDeviceItem).map(function (it) { return it.id; });
             // A node already on screen keeps the place the viewer sees, not an older one from the server.
             // (a new tree shape moves every node; the same shape keeps what the viewer dragged)
@@ -2397,7 +2472,7 @@ function load() {
         if (anyFree) {   // some nodes are placed: the others start under them, not on them
             var free = items.filter(function (it) { return it.x === undefined && isDeviceItem(it); });
             var start = seedBelow(free.map(function (it) { return it.id; }), items.filter(function (it) { return it.x !== undefined; }));
-            free.forEach(function (it) { if (start[it.id]) { it.x = start[it.id].x; it.y = start[it.id].y; } });
+            free.forEach(function (it) { seedAt(it, start[it.id], data.edges); });
             seeded = free.map(function (it) { return it.id; });
         }
         nodeSet = new vis.DataSet(items);
@@ -2935,6 +3010,7 @@ function tidyAsAreas() {
 // id to leave out. From a node's place and a fixed size, not getBoundingBox: that one grows with the selection outline and the
 // box would jump when a node is clicked. Room for the icon, the name under it and the vendor mark beside it.
 var AS_PAD = 10;   // the drawn box is this much bigger than the nodes in it
+var AS_BESIDE = 40;   // extra room in a tree row between a node in an AS box and one that is not
 function asRect(p) {
     var more = asRect.more || 0;   // a larger or smaller icon: its name moves with it (applyIconSize)
     return { left: p.x - 80, right: p.x + 80, top: p.y - 32 - more, bottom: p.y + 50 + more };

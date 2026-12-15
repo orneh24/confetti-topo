@@ -226,9 +226,50 @@ function boxEdge(from, box) {
 // sub-row 0, 1, ..., each sub-row shifted by a share of the column width. With opt.stagger a row of 4 or more nodes has
 // at least two sub-rows, so a link between two of them does not run through the nodes between them. Returns {id: {x, y}}.
 var TREE_STAGGER_FROM = 4;
+// Places in the given order, each as close to its wish as the others allow (least squares) with at least gaps[i] between
+// place i - 1 and place i (gaps[0] is not used): nodes that wish for the same place end up round it. With half, no place is
+// further than that from 0, as long as the gaps fit.
+function placeInOrder(wishes, gaps, half) {
+    var runs = [], at = [];   // {sum, n}: neighbours that stand their gaps apart, moved as one; at[i]: the gaps before i
+    wishes.forEach(function (wish, i) {
+        at.push(i ? at[i - 1] + gaps[i] : 0);
+        var run = { sum: wish - at[i], n: 1 };
+        while (runs.length && runs[runs.length - 1].sum / runs[runs.length - 1].n >= run.sum / run.n) {
+            var left = runs.pop();
+            run = { sum: left.sum + run.sum, n: left.n + run.n };
+        }
+        runs.push(run);
+    });
+    var long = at[at.length - 1] || 0, room = half === undefined ? Infinity : Math.max(half, long / 2), out = [];
+    runs.forEach(function (run) {
+        var first = Math.min(room - long, Math.max(-room, run.sum / run.n));
+        for (var k = 0; k < run.n; k++) { out.push(first + at[out.length]); }
+    });
+    return out;
+}
+// Two linked nodes of one row are drawn with a line bent off the row. A node between them that hangs from the same place
+// and is linked to one of the two at most would have that line over it: it stands outside the pair, on the side it links to.
+function keepPairs(ids, near, above) {
+    ids.slice().forEach(function (a) {
+        (near[a] || []).forEach(function (b) {
+            var from = ids.indexOf(a), to = ids.indexOf(b);
+            if (to < from + 2 || above(a) !== above(b)) { return; }
+            ids.slice(from + 1, to).forEach(function (id) {
+                var toA = (near[id] || []).indexOf(a) >= 0, toB = (near[id] || []).indexOf(b) >= 0;
+                if ((toA && toB) || above(id) !== above(a)) { return; }
+                ids.splice(ids.indexOf(id), 1);
+                ids.splice(toA ? ids.indexOf(a) : ids.indexOf(b) + 1, 0, id);
+            });
+        });
+    });
+}
 function treeRows(order, depth, parent, name, opt) {
     var rows = [], pos = {}, y = 0;
     order.forEach(function (id) { (rows[depth[id]] = rows[depth[id]] || []).push(id); });
+    function subRows(ids) { return Math.max(1, Math.ceil(ids.length / opt.maxCols), opt.stagger && ids.length >= TREE_STAGGER_FROM ? 2 : 1); }
+    // opt.leftRight: a row (a column there) under its parents is not longer than the longest one, or the map is drawn
+    // smaller. Top down there is room to spare sideways, and the limit would add crossings.
+    var half = !opt.leftRight ? undefined : Math.max.apply(null, rows.filter(Boolean).map(function (ids) { return (ids.length - 1) / 2 * opt.gapX / subRows(ids); }).concat(0));
     rows.forEach(function (ids) {
         function above(id) {
             var xs = ((opt.near && opt.near[id]) || []).filter(function (o) { return pos[o]; }).map(function (o) { return pos[o].x; });
@@ -236,9 +277,15 @@ function treeRows(order, depth, parent, name, opt) {
             return parent[id] !== undefined && pos[parent[id]] ? pos[parent[id]].x : 0;
         }
         ids.sort(function (a, b) { return above(a) - above(b) || (name(a) < name(b) ? -1 : (name(a) > name(b) ? 1 : 0)); });
-        var subs = Math.max(1, Math.ceil(ids.length / opt.maxCols), opt.stagger && ids.length >= TREE_STAGGER_FROM ? 2 : 1);
+        keepPairs(ids, (opt.near || {}), above);
+        var subs = subRows(ids);
         var step = opt.gapX / subs;
-        ids.forEach(function (id, k) { pos[id] = { x: (k - (ids.length - 1) / 2) * step, y: y + (k % subs) * opt.subGap }; });
+        // A row below stands under the nodes it links to; a wrapped one is spread evenly round the middle.
+        // opt.apart(a, b): room two neighbours need on top of the step (one is in an AS box, the other is not).
+        var xs = subs === 1 && depth[ids[0]] ? placeInOrder(ids.map(above), ids.map(function (id, i) {
+            return step + (i && opt.apart ? opt.apart(ids[i - 1], id) : 0);
+        }), half) : null;
+        ids.forEach(function (id, k) { pos[id] = { x: xs ? xs[k] : (k - (ids.length - 1) / 2) * step, y: y + (k % subs) * opt.subGap }; });
         y += (subs - 1) * opt.subGap + opt.gapY;
     });
     return pos;
@@ -459,10 +506,10 @@ function laneSmooth(offset, length, maxR) {
 // one that runs through the fewest nodes (straight when that is no worse).
 // along ('x' or 'y', tree layouts): a pair that shares that coordinate is in one row (or column) of the tree. Its straight line
 // would run through the name under the upper node, so it always bends, 70 px or more, off the row.
-// names ({node id: half the width of its name, px}; with along): a row pair also keeps its line off the names (below each
-// node: NAME_TOP..NAME_BOTTOM px under its centre), the names of its own two ends included. A row pair may leave its node
+// names ({node id: half the width of its name, px}; with along): a line also keeps off the names of other nodes (below each
+// node: NAME_TOP..NAME_BOTTOM px under its centre), and a row pair off the names of its own two ends too. A row pair may leave its node
 // sideways (ROW_MAX_R), which is what takes the line clear of the name under it.
-var BOW_STEPS = [0, 40, -40, 70, -70, 100, -100], BOW_ROW_STEPS = [70, -70, 100, -100], BOW_CLEAR = 24;
+var BOW_STEPS = [0, 40, -40, 70, -70, 100, -100, 140, -140, 180, -180], BOW_ROW_STEPS = [70, -70, 100, -100], BOW_CLEAR = 24;
 var NAME_TOP = 22, NAME_BOTTOM = 50, NAME_MARGIN = 4;
 function rowPair(a, b, along) { return !!(a && b && along && Math.abs(a[along] - b[along]) < 1); }
 function bowOffsets(links, pos, along, names) {
@@ -494,7 +541,7 @@ function bowOffsets(links, pos, along, names) {
                     for (var k = 1; k < samples; k++) { line.push(curvePoint(a, b, smooth, k / samples)); }
                     var hits = close.filter(function (id) {
                         return line.some(function (q) {
-                            return Math.hypot(q.x - pos[id].x, q.y - pos[id].y) < BOW_CLEAR || (byName && onName(q, id));
+                            return Math.hypot(q.x - pos[id].x, q.y - pos[id].y) < BOW_CLEAR || (names && onName(q, id));
                         });
                     }).length;
                     if (byName) { hits += [one, other].filter(function (id) { return line.some(function (q) { return onName(q, id); }); }).length; }

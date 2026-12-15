@@ -647,6 +647,7 @@ Keep the two in step; `confetti-interop-checker` reports drift.
 - Do not display code changes in output unless asked to.
 - Always check a UI change in a real browser (Claude in Chrome, or the `dashboard-ui-checker` agent) before saying it is done:
   load the page, use the changed control, and read the console for errors. A regression run or a code read is not enough.
+- When modifying the Topology page, always test in a real browser if possible.
 - Always test a topology change in a real browser on **all layout types** in the Layout dropdown (`#layout-sel`): **Free**,
   **Hierarchical** and **By site**; a layout type added later counts too.
   - On each one: use the changed control, press Fit, select a node, and read the console.
@@ -893,7 +894,10 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     click lists each link with a way to its own card (notes stay per link), and Compare never combines. Checked by R71.
 
 54. **A layout keeps a branch together and gets links out of the way without moving what the viewer placed.** A tree row follows
-    the mean place of the linked nodes above, a wide row wraps, and only a map of more than `BIG_MAP` devices staggers rows (on a
+    the mean place of the linked nodes above, and stands under them (`placeInOrder`: order kept, at least a column apart, a
+    little more between a node in an AS box and one that is not; a node linked to one of two linked neighbours at most does
+    not stand between them, `keepPairs`; left to right a column under its parents is not longer than the longest one). A line also bends off the name of a node it does not connect, an address tag with
+    no clear place is left out until its link is picked, and a By site subnet dot keeps off other nodes. A wide row wraps, and only a map of more than `BIG_MAP` devices staggers rows (on a
     small one a staggered node sits in the way of its neighbours' links). Tidy AS areas puts a node with no AS under the AS it
     links to most. A link that would run through another node bends round it (`bowOffsets`, refitted when nodes move); all
     links of a pair bend together, and bending moves no node. In a tree layout a link between two nodes of one row (column,
@@ -1012,7 +1016,8 @@ Keep the two in step; `confetti-interop-checker` reports drift.
     apart, and up to `AS_SEP_WIDE` more where the row has room left (`treeRoom`; on a narrow map this may zoom out by about
     a tenth), and the rows then take up the height left. AS titles are drawn after the links, in a corner of their box that no node is in (`asTitleSpot`). Device names
     have a plate; in a tree layout BGP / OSPF / IPsec labels are never under about 11 px on screen. The **Size** list (Small / Medium /
-    Large icons, `confetti-topo-icon-size`) makes tree columns, boxes and bent links make room. A crowded map (more than
+    Large icons, `confetti-topo-icon-size`) makes tree columns, boxes and bent links make room; Linux server and other host
+    icons are two thirds of a network device's (`iconHalf`). A crowded map (more than
     3 links per device) starts with Combine links on, unless this browser chose. **Ctrl+F** focuses the Devices list's
     search box (again: the browser's find). Checked by R91.
 

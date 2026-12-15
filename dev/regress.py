@@ -3866,7 +3866,7 @@ console.log(JSON.stringify([...new Set(bad)]));
     need("network.on('afterDrawing', drawLinkLabels)" in page and "label: '',                  // the page draws" in page,
          "topology.html: the page, not vis, must draw the link labels", p)
     need("it.gap = it.size + 4;" in page, "topology.html: link labels must ask for a gap", p)
-    need("placeLabels(items, nodes.concat(titleRects(pos), groupTagRects))" in page, "topology.html: labels must keep off nodes and area titles", p)
+    need("placeLabels(items, nodes.concat(titleRects(pos), groupTagRects, screenWalls()))" in page, "topology.html: labels must keep off nodes and area titles", p)
     need("labelAt(params.pointer.canvas)" in page, "topology.html: a click on a label must pick its link", p)
     return p
 
@@ -4063,6 +4063,25 @@ const link = (a, b) => ({ from: a, to: b });
 const both = treePositions({ nodes: ['r', 'a', 'b', 'p', 'q', 's'].map(node),
     edges: [link('r', 'a'), link('r', 'b'), link('a', 'p'), link('a', 'q'), link('b', 'p'), link('b', 's')] }, 'r');
 if (!(both.q.x < both.p.x && both.p.x < both.s.x)) { bad.push('a row follows the mean of the linked nodes above, not only the parent'); }
+// a row stands under the nodes it links to, not evenly round the middle: one child of the right hand node is under it
+const lone = treePositions({ nodes: ['r', 'a', 'b', 'c', 'x'].map(node), edges: [link('r', 'a'), link('r', 'b'), link('r', 'c'), link('c', 'x')] }, 'r');
+if (lone.x.x !== lone.c.x) { bad.push('an only child stands under its parent: ' + lone.x.x + ' / ' + lone.c.x); }
+// two linked nodes of a row: a node between them that is linked to one of them at most stands outside the pair
+const pair = treePositions({ nodes: ['r', 'a', 'm', 'z'].map(node), edges: [link('r', 'a'), link('r', 'm'), link('r', 'z'), link('a', 'z')] }, 'r');
+if (pair.m.x > pair.a.x && pair.m.x < pair.z.x) { bad.push('a node with no link to the pair must not stand between them'); }
+// a line bends off the name under a node it does not connect
+const nameHalf = { a: 40, b: 40, n: 60 };
+const byOwnName = bowOffsets([{ id: 'e', from: 'a', to: 'b' }], { a: { x: 0, y: 0 }, b: { x: 600, y: 0 }, n: { x: 300, y: -36 } }, undefined, nameHalf);
+if (!byOwnName.e) { bad.push('a line over a name must bend'); }
+// a subnet dot does not come to lie on a node of another row
+const net = { nodes: [{ id: 'dev:1', site: 'a' }, { id: 'dev:2', site: 'a' }, { id: 'dev:3', site: 'a' }, { id: 'subnet:x', device_type: 'subnet' }],
+              edges: [link('dev:1', 'subnet:x'), link('dev:2', 'subnet:x')] };
+const at3 = { 'dev:1': { x: 0, y: 0 }, 'dev:2': { x: 0, y: 0 }, 'dev:3': { x: 85, y: 80 } };
+placeSubnets(net, at3);
+if (Math.abs(at3['subnet:x'].x - 85) < 100 && Math.abs(at3['subnet:x'].y - 80) < 70) { bad.push('a subnet dot lies on a node: ' + JSON.stringify(at3['subnet:x'])); }
+// three nodes under the outermost parent: the row does not stick out past the widest one
+const narrowRow = treePositions({ nodes: ['r', 'a', 'b', 'c', 'c1', 'c2', 'c3'].map(node), edges: [link('r', 'a'), link('r', 'b'), link('r', 'c'), link('c', 'c1'), link('c', 'c2'), link('c', 'c3')] }, 'r', { leftRight: true });
+if (Math.max(...Object.values(narrowRow).map((q) => q.y)) > Math.max(narrowRow.a.y, narrowRow.b.y, narrowRow.c.y)) { bad.push('left to right: a column under its parents must not be longer than the longest one: ' + JSON.stringify(narrowRow)); }
 // two branches: the names would interleave them, the parents must not
 const small = { nodes: ['r', 'a', 'b', 'a2', 'b1', 'a1', 'b2'].map(node),
                 edges: [link('r', 'a'), link('r', 'b'), link('a', 'a2'), link('b', 'b1'), link('a', 'a1'), link('b', 'b2')] };
@@ -4158,6 +4177,8 @@ if (!(next.y > 0 && next.x === 0)) { bad.push('a full row must wrap: ' + JSON.st
     need("subGap: lrSubGap(data)" in page, "topology.html: a left to right tree shifts wrapped columns by the width of a name", p)
     need("seedBelow(free.map(" in page and "seedBelow(newFree.filter(isDeviceItem)" in page,
          "topology.html: devices with no place start under the placed map, on first draw and when added later", p)
+    need("seedAt(it, start[it.id], data.edges)" in page and "item.physics = false" in page,
+         "topology.html: a new Free device with no shown link must stay under the map, not be pushed far off", p)
     need("stagger: data.nodes.length > BIG_MAP }, options" in page, "topology.html: only a big map staggers its rows", p)
     need("bowOffsets(items, pos, bowAlong()" in page and "bowOffsets(all, pos, bowAlong()" in page,
          "topology.html: both bend passes must know the tree row (bowAlong), so a link along a row bends off it", p)
@@ -5393,7 +5414,8 @@ if (free.left !== -4 || free.top !== 82) { bad.push('top left when nothing is in
 const node = { left: -10, right: 60, top: 70, bottom: 110 };
 if (rectsMeet(asTitleSpot(part, title, [node]), node, 0)) { bad.push('the title moves off a node'); }
 """, "r91.js")
-    need("network.on('afterDrawing', drawAsTitles)" in page and "size: (n.ghost ? 14 : 24) * iconScale()" in page, "topology.html: titles over links, icon sizes", p)
+    need("network.on('afterDrawing', drawAsTitles)" in page and "size: iconHalf(n)," in page, "topology.html: titles over links, icon sizes", p)
+    need("SERVER_TYPES = ['linux', 'host']" in page and "? 16 : 24)) * iconScale()" in page, "topology.html: Linux server and other host icons are smaller than network devices", p)
     need("String(ev.key).toLowerCase() !== 'f'" in page and 'id="icon-size-sel"' in page, "topology.html: Ctrl+F and the Size list", p)
     need("data.edges.length > CROWDED_LINKS * devCount" in page, "topology.html: a crowded map combines links unless chosen", p)
     return p
